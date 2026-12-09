@@ -1,0 +1,511 @@
+"""Financial Evidence Verification Service (Module 4).
+
+Design guarantees:
+- Preserves original submitted claim text and source URL verbatim in SQLite.
+- Never marks an unverified claim as VERIFIED.
+- Treats all fetched external webpage content strictly as untrusted text (no code execution).
+- Protects against SSRF by blocking local/private network targets and validating redirects.
+- Returns SOURCE UNAVAILABLE or NEEDS VERIFICATION if an external source cannot be accessed.
+"""
+
+from datetime import datetime, timezone
+import json
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from bs4 import BeautifulSoup
+import httpx
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.models.evidence import EvidenceClaim, VerificationHistory
+from app.services.manipulation_detector import evaluate_manipulation_rules
+from app.utils.constants import (
+    STATUS_NEEDS_VERIFICATION,
+    STATUS_SOURCE_UNAVAILABLE,
+    STATUS_UNSUPPORTED,
+    STATUS_VERIFIED,
+    SUPPORTED_STOCKS,
+)
+from app.utils.security import URLInspectionResult, inspect_source_url, sanitize_untrusted_text
+
+settings = get_settings()
+
+MAX_FETCH_BYTES = 512 * 1024  # 512 KB cap to prevent memory exhaustion on external fetches
+
+STOPWORDS = {
+    "about", "after", "again", "against", "also", "been", "before", "being", "between",
+    "could", "during", "from", "have", "into", "just", "more", "most", "over", "said",
+    "same", "should", "since", "some", "such", "than", "that", "their", "them", "then",
+    "there", "these", "they", "this", "through", "under", "very", "what", "when", "where",
+    "which", "while", "will", "with", "would", "today", "tomorrow", "market", "stock",
+    "shares", "share", "company", "india", "indian", "report", "reported", "news",
+}
+
+CONTRADICTION_CUES = (
+    "fake news",
+    "false rumour",
+    "false rumor",
+    "hoax",
+    "misleading claim",
+    "categorically denies",
+    "clarifies that",
+    "fact check: false",
+    "baseless rumour",
+    "baseless rumor",
+    "untrue",
+    "debunked",
+)
+
+
+def _extract_tokens(text: str) -> List[str]:
+    words = re.findall(r"[a-zA-Z]{3,}", text.lower())
+    seen = set()
+    tokens: List[str] = []
+    for w in words:
+        if w not in STOPWORDS and w not in seen:
+            seen.add(w)
+            tokens.append(w)
+    return tokens
+
+
+def _extract_numeric_tokens(text: str) -> List[str]:
+    return re.findall(r"\b\d+(?:\.\d+)?%?\b", text)
+
+
+def _fetch_external_source(url: str) -> Tuple[bool, Optional[str], Optional[str], Optional[str]]:
+    """Safely fetch text from an external HTTP(S) URL.
+
+    Returns: (success, page_title, extracted_text, error_reason)
+    """
+    headers = {
+        "User-Agent": "StockwiseAI-Phase1-Verifier/0.1 (+educational-research; non-commercial)",
+        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
+    }
+
+    try:
+        with httpx.Client(
+            timeout=settings.http_timeout_seconds,
+            follow_redirects=True,
+            max_redirects=4,
+            headers=headers,
+        ) as client:
+            with client.stream("GET", url) as response:
+                # Re-verify final redirected URL against SSRF policy
+                final_inspection = inspect_source_url(str(response.url))
+                if not final_inspection.is_safe_to_fetch:
+                    return (
+                        False,
+                        None,
+                        None,
+                        f"Redirected destination was blocked by security policy: {final_inspection.rejection_reason}",
+                    )
+
+                if response.status_code >= 400:
+                    return (
+                        False,
+                        None,
+                        None,
+                        f"Source server returned HTTP {response.status_code}.",
+                    )
+
+                content_type = (response.headers.get("content-type") or "").lower()
+                if content_type and not any(
+                    allowed in content_type for allowed in ("text/html", "text/plain", "application/xhtml", "application/xml", "text/xml")
+                ):
+                    return (
+                        False,
+                        None,
+                        None,
+                        f"Unsupported non-text content type '{content_type.split(';')[0]}' for Phase 1 HTML/text verification.",
+                    )
+
+                chunks: List[bytes] = []
+                total_bytes = 0
+                for chunk in response.iter_bytes():
+                    chunks.append(chunk)
+                    total_bytes += len(chunk)
+                    if total_bytes >= MAX_FETCH_BYTES:
+                        break
+                raw_bytes = b"".join(chunks)
+
+        decoded = raw_bytes.decode("utf-8", errors="ignore")
+        soup = BeautifulSoup(decoded, "html.parser")
+        for tag in soup(["script", "style", "noscript", "svg", "iframe", "header", "footer", "nav"]):
+            tag.decompose()
+
+        title = sanitize_untrusted_text(soup.title.string if soup.title and soup.title.string else "", max_length=220)
+        body_text = sanitize_untrusted_text(soup.get_text(separator=" "), max_length=15000)
+
+        if len(body_text) < 40:
+            return (
+                False,
+                title or None,
+                None,
+                "Source page returned minimal readable text (possibly JavaScript-rendered, paywalled, or bot-protected).",
+            )
+
+        return True, title or None, body_text, None
+    except httpx.TimeoutException:
+        return False, None, None, f"Timed out after {settings.http_timeout_seconds}s while attempting to access the source URL."
+    except httpx.RequestError as exc:
+        return False, None, None, f"Could not reach source URL ({exc.__class__.__name__})."
+    except Exception as exc:
+        return False, None, None, f"Unexpected error retrieving external source: {exc}"
+
+
+def _evaluate_corroboration(claim_text: str, source_text: str) -> Dict[str, Any]:
+    """Compare claim tokens and figures against fetched untrusted text deterministically."""
+    claim_tokens = _extract_tokens(claim_text)
+    source_lower = source_text.lower()
+
+    matched_tokens = [tok for tok in claim_tokens if tok in source_lower]
+    overlap_ratio = (len(matched_tokens) / len(claim_tokens)) if claim_tokens else 0.0
+
+    claim_numbers = _extract_numeric_tokens(claim_text)
+    matched_numbers = [num for num in claim_numbers if num in source_lower]
+    numeric_ratio = (len(matched_numbers) / len(claim_numbers)) if claim_numbers else 1.0
+
+    contradiction_hits = [cue for cue in CONTRADICTION_CUES if cue in source_lower]
+
+    return {
+        "claim_token_count": len(claim_tokens),
+        "matched_tokens": matched_tokens[:12],
+        "overlap_ratio": round(overlap_ratio, 3),
+        "claim_numbers": claim_numbers,
+        "matched_numbers": matched_numbers,
+        "numeric_ratio": round(numeric_ratio, 3),
+        "contradiction_hits": contradiction_hits,
+    }
+
+
+def _detect_related_symbol(claim_text: str, provided_symbol: Optional[str]) -> Optional[str]:
+    if provided_symbol:
+        normalized = provided_symbol.strip().upper()
+        if normalized in SUPPORTED_STOCKS:
+            return normalized
+    lowered = claim_text.lower()
+    for sym, meta in SUPPORTED_STOCKS.items():
+        if sym.lower() in lowered or any(alias in lowered for alias in meta["aliases"]):
+            return sym
+    return None
+
+
+def _recommended_action_for(status: str, trust_tier: str, symbol: Optional[str]) -> str:
+    ir_hint = ""
+    if symbol and symbol in SUPPORTED_STOCKS:
+        ir_hint = f" or {SUPPORTED_STOCKS[symbol]['company_name']}'s official investor relations page ({SUPPORTED_STOCKS[symbol]['ir_url']})"
+
+    if status == STATUS_VERIFIED:
+        return (
+            "Primary or established financial evidence corroborated key elements of this claim. "
+            f"Still review the full original filing{ir_hint} before making research decisions."
+        )
+    if status == STATUS_UNSUPPORTED:
+        return (
+            "Treat this claim with high skepticism. Cross-verify directly against NSE/BSE corporate announcements, "
+            f"SEBI/RBI official circulars{ir_hint} before accepting any part of it."
+        )
+    if status == STATUS_SOURCE_UNAVAILABLE:
+        return (
+            "The supplied source could not be accessed automatically. Open a primary source directly "
+            f"(nseindia.com, bseindia.com, sebi.gov.in{ir_hint}) or provide an accessible public filing URL."
+        )
+    if trust_tier == "MISSING":
+        return (
+            "Attach a primary regulatory filing, exchange announcement, or established financial news URL "
+            "and re-run verification."
+        )
+    return (
+        "Insufficient corroborating evidence from a trusted primary source. Locate an official exchange filing "
+        f"(NSE/BSE) or regulatory disclosure{ir_hint} to confirm or refute this claim."
+    )
+
+
+def verify_and_store_claim(
+    db: Session,
+    claim_text: str,
+    source_url: Optional[str] = None,
+    related_symbol: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Run deterministic Phase 1 verification on a claim, persist result & history, and return full report."""
+    original_claim = claim_text.strip()
+    original_url = source_url.strip() if source_url and source_url.strip() else None
+    resolved_symbol = _detect_related_symbol(original_claim, related_symbol)
+
+    inspection: URLInspectionResult = inspect_source_url(original_url)
+    flags = evaluate_manipulation_rules(original_claim, inspection)
+
+    fetched_excerpt: Optional[str] = None
+    source_title: Optional[str] = None
+    fetch_attempted = False
+    fetch_succeeded = False
+    corroboration: Optional[Dict[str, Any]] = None
+
+    high_severity_flags = [f for f in flags if f["severity"] == "high"]
+
+    # Branch 1: No source URL provided
+    if inspection.trust_tier == "MISSING":
+        non_missing_high = [f for f in high_severity_flags if f["code"] != "MISSING_SOURCE"]
+        if non_missing_high:
+            status = STATUS_UNSUPPORTED
+            explanation = (
+                "No source URL was supplied, and the claim triggered high-risk manipulation signals "
+                f"({', '.join(f['title'] for f in non_missing_high)}). Without verifiable primary evidence, "
+                "this claim is marked UNSUPPORTED."
+            )
+        else:
+            status = STATUS_NEEDS_VERIFICATION
+            explanation = (
+                "No source URL was provided. STOCKWISE AI never marks unsourced financial claims as verified; "
+                "please supply an accessible official filing or reputable financial news source."
+            )
+
+    # Branch 2: Invalid or SSRF-blocked URL
+    elif not inspection.is_valid or not inspection.is_safe_to_fetch:
+        status = STATUS_SOURCE_UNAVAILABLE
+        explanation = (
+            f"The provided source URL could not be used: {inspection.rejection_reason or 'Invalid URL format.'} "
+            "No external evidence was retrieved."
+        )
+
+    # Branch 3: Fetchable external HTTP(S) source
+    else:
+        fetch_attempted = True
+        fetch_succeeded, source_title, extracted_text, fetch_error = _fetch_external_source(inspection.normalized_url)
+
+        if not fetch_succeeded or not extracted_text:
+            # Never fabricate evidence when external fetch fails
+            if inspection.trust_tier == "SUSPICIOUS" or inspection.is_lookalike_spoof:
+                status = STATUS_UNSUPPORTED
+                explanation = (
+                    f"The source URL ({inspection.domain}) could not be retrieved ({fetch_error}) and exhibits "
+                    "suspicious or spoofed domain characteristics. Treated as UNSUPPORTED."
+                )
+            else:
+                status = STATUS_SOURCE_UNAVAILABLE
+                explanation = (
+                    f"Unable to access external source at '{inspection.domain}': {fetch_error} "
+                    "STOCKWISE AI does not invent evidence when a source is unreachable."
+                )
+        else:
+            fetched_excerpt = sanitize_untrusted_text(extracted_text, max_length=360)
+            corroboration = _evaluate_corroboration(original_claim, f"{source_title or ''} {extracted_text}")
+
+            overlap = corroboration["overlap_ratio"]
+            numeric_ratio = corroboration["numeric_ratio"]
+            contradictions = corroboration["contradiction_hits"]
+
+            # Append mismatch rule if fetched source does not reflect the claim
+            if contradictions:
+                flags = evaluate_manipulation_rules(
+                    original_claim,
+                    inspection,
+                    mismatch_detail=f"Retrieved source contains denial/debunking cues ({', '.join(contradictions)}).",
+                )
+            elif overlap < 0.20 or (corroboration["claim_numbers"] and numeric_ratio == 0.0):
+                flags = evaluate_manipulation_rules(
+                    original_claim,
+                    inspection,
+                    mismatch_detail=(
+                        f"Low textual corroboration ({int(overlap * 100)}% keyword overlap) or key numerical "
+                        "figures from the claim were not found in the retrieved source text."
+                    ),
+                )
+
+            high_severity_flags = [f for f in flags if f["severity"] == "high"]
+
+            if contradictions:
+                status = STATUS_UNSUPPORTED
+                explanation = (
+                    f"The accessible source at '{inspection.domain}' contains explicit refutation or debunking "
+                    f"indicators ({', '.join(contradictions)}). Available evidence does not support the claim."
+                )
+            elif inspection.trust_tier == "SUSPICIOUS" or inspection.is_lookalike_spoof:
+                status = STATUS_UNSUPPORTED
+                explanation = (
+                    f"Although '{inspection.domain}' was reachable, it failed domain-trust checks "
+                    f"({', '.join(f['title'] for f in high_severity_flags) or 'untrusted source'}). "
+                    "Claims backed solely by suspicious or lookalike domains are not accepted as verified evidence."
+                )
+            elif overlap < 0.20 or (corroboration["claim_numbers"] and numeric_ratio == 0.0):
+                status = STATUS_UNSUPPORTED
+                explanation = (
+                    f"Fetched content from '{inspection.domain}' showed insufficient corroboration "
+                    f"({int(overlap * 100)}% key-term overlap; numeric match {int(numeric_ratio * 100)}%). "
+                    "The retrieved page does not support the submitted financial claim."
+                )
+            elif (
+                inspection.trust_tier in {"PRIMARY_OFFICIAL", "ESTABLISHED_MEDIA"}
+                and not high_severity_flags
+                and overlap >= 0.45
+                and numeric_ratio >= 0.5
+            ):
+                status = STATUS_VERIFIED
+                explanation = (
+                    f"Supporting evidence was retrieved from recognized {inspection.trust_tier.replace('_', ' ').lower()} "
+                    f"domain '{inspection.domain}' with {int(overlap * 100)}% key-term corroboration and no high-severity "
+                    "manipulation flags. (Phase 1 automated check; review primary filing for complete context.)"
+                )
+            else:
+                status = STATUS_NEEDS_VERIFICATION
+                reasons: List[str] = []
+                if inspection.trust_tier == "UNVERIFIED_GENERAL":
+                    reasons.append(f"domain '{inspection.domain}' is not on the curated primary/established financial registry")
+                if overlap < 0.45:
+                    reasons.append(f"partial textual overlap ({int(overlap * 100)}%)")
+                if high_severity_flags:
+                    reasons.append(
+                        "triggered rule checks: " + ", ".join(f["title"] for f in high_severity_flags)
+                    )
+                explanation = (
+                    "Source content was retrieved, but evidence remains insufficient for VERIFIED status because "
+                    + "; ".join(reasons)
+                    + "."
+                )
+
+    recommended_action = _recommended_action_for(status, inspection.trust_tier, resolved_symbol)
+    now = datetime.now(timezone.utc)
+
+    # Persist claim and audit history in SQLite
+    claim_row = EvidenceClaim(
+        claim_text=original_claim,
+        source_url=original_url,
+        related_symbol=resolved_symbol,
+        submitted_at=now,
+        verification_status=status,
+        verification_explanation=explanation,
+        source_domain=inspection.domain,
+        domain_trust_tier=inspection.trust_tier,
+        manipulation_flags_json=json.dumps(flags),
+        recommended_action=recommended_action,
+        fetched_excerpt=fetched_excerpt,
+    )
+    db.add(claim_row)
+    db.flush()
+
+    history_row = VerificationHistory(
+        claim_id=claim_row.id,
+        result=status,
+        reason=explanation,
+        timestamp=now,
+    )
+    db.add(history_row)
+    db.commit()
+    db.refresh(claim_row)
+
+    return serialize_claim_record(
+        claim_row,
+        extra={
+            "source_title": source_title,
+            "fetch_attempted": fetch_attempted,
+            "fetch_succeeded": fetch_succeeded,
+            "corroboration": corroboration,
+        },
+    )
+
+
+def serialize_claim_record(
+    claim: EvidenceClaim,
+    extra: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Convert an EvidenceClaim ORM record into a clean JSON-ready dictionary."""
+    try:
+        flags = json.loads(claim.manipulation_flags_json or "[]")
+    except Exception:
+        flags = []
+
+    submitted_iso = (
+        claim.submitted_at.replace(tzinfo=timezone.utc).isoformat()
+        if claim.submitted_at and claim.submitted_at.tzinfo is None
+        else (claim.submitted_at.isoformat() if claim.submitted_at else datetime.now(timezone.utc).isoformat())
+    )
+
+    history = [
+        {
+            "id": h.id,
+            "claim_id": h.claim_id,
+            "result": h.result,
+            "reason": h.reason,
+            "timestamp": (
+                h.timestamp.replace(tzinfo=timezone.utc).isoformat()
+                if h.timestamp and h.timestamp.tzinfo is None
+                else h.timestamp.isoformat()
+            ),
+        }
+        for h in (claim.history_entries or [])
+    ]
+
+    result: Dict[str, Any] = {
+        "id": claim.id,
+        "claim_text": claim.claim_text,
+        "source_url": claim.source_url,
+        "related_symbol": claim.related_symbol,
+        "submitted_at": submitted_iso,
+        "verification_status": claim.verification_status,
+        "verification_explanation": claim.verification_explanation,
+        "source_domain": claim.source_domain,
+        "domain_trust_tier": claim.domain_trust_tier,
+        "manipulation_flags": flags,
+        "recommended_action": claim.recommended_action,
+        "fetched_excerpt": claim.fetched_excerpt,
+        "history": history,
+    }
+    if extra:
+        result.update(extra)
+    return result
+
+
+def list_evidence_claims(
+    db: Session,
+    status_filter: Optional[str] = None,
+    limit: int = 50,
+) -> List[Dict[str, Any]]:
+    query = db.query(EvidenceClaim)
+    if status_filter:
+        query = query.filter(EvidenceClaim.verification_status == status_filter)
+    rows = query.order_by(EvidenceClaim.submitted_at.desc(), EvidenceClaim.id.desc()).limit(limit).all()
+    return [serialize_claim_record(r) for r in rows]
+
+
+def list_verification_history(db: Session, limit: int = 50) -> List[Dict[str, Any]]:
+    rows = (
+        db.query(VerificationHistory)
+        .order_by(VerificationHistory.timestamp.desc(), VerificationHistory.id.desc())
+        .limit(limit)
+        .all()
+    )
+    items: List[Dict[str, Any]] = []
+    for row in rows:
+        ts = (
+            row.timestamp.replace(tzinfo=timezone.utc).isoformat()
+            if row.timestamp and row.timestamp.tzinfo is None
+            else row.timestamp.isoformat()
+        )
+        items.append(
+            {
+                "id": row.id,
+                "claim_id": row.claim_id,
+                "claim_text": row.claim.claim_text if row.claim else "",
+                "source_url": row.claim.source_url if row.claim else None,
+                "related_symbol": row.claim.related_symbol if row.claim else None,
+                "result": row.result,
+                "reason": row.reason,
+                "timestamp": ts,
+            }
+        )
+    return items
+
+
+def get_verified_claims_for_symbol(db: Session, symbol: str) -> List[EvidenceClaim]:
+    """Return ONLY claims that achieved VERIFIED status for a specific stock symbol."""
+    return (
+        db.query(EvidenceClaim)
+        .filter(
+            EvidenceClaim.related_symbol == symbol,
+            EvidenceClaim.verification_status == STATUS_VERIFIED,
+        )
+        .order_by(EvidenceClaim.submitted_at.desc())
+        .limit(20)
+        .all()
+    )

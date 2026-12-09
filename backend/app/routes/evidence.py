@@ -1,0 +1,97 @@
+"""REST endpoints for Financial Evidence Verification, History, and Manipulation Demos."""
+
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models.evidence import EvidenceClaim
+from app.schemas.evidence import (
+    EvidenceClaimResponse,
+    EvidenceSubmitRequest,
+    ManipulationDemoCase,
+    VerificationAuditItem,
+)
+from app.services.evidence_verifier import (
+    list_evidence_claims,
+    list_verification_history,
+    serialize_claim_record,
+    verify_and_store_claim,
+)
+from app.services.manipulation_detector import get_manipulation_demo_cases
+from app.utils.constants import SUPPORTED_STOCKS, VALID_VERIFICATION_STATUSES
+
+router = APIRouter(prefix="/evidence", tags=["Evidence Verification & Manipulation Lab"])
+
+
+@router.post("/verify", response_model=EvidenceClaimResponse, status_code=201)
+def submit_and_verify_claim(
+    request: EvidenceSubmitRequest,
+    db: Session = Depends(get_db),
+) -> EvidenceClaimResponse:
+    """Submit a financial claim and optional source URL for deterministic verification and SQLite persistence."""
+    if request.related_symbol:
+        normalized = request.related_symbol.strip().upper()
+        if normalized not in SUPPORTED_STOCKS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unsupported related_symbol '{request.related_symbol}'. "
+                    f"Supported: {', '.join(SUPPORTED_STOCKS.keys())} or leave blank."
+                ),
+            )
+
+    result = verify_and_store_claim(
+        db=db,
+        claim_text=request.claim_text,
+        source_url=request.source_url,
+        related_symbol=request.related_symbol,
+    )
+    return EvidenceClaimResponse(**result)
+
+
+@router.get("/claims", response_model=List[EvidenceClaimResponse])
+def get_submitted_claims(
+    status: Optional[str] = Query(default=None, description="Filter by verification status."),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> List[EvidenceClaimResponse]:
+    """List submitted financial claims stored in SQLite."""
+    normalized_status = status.strip().upper() if status else None
+    if normalized_status and normalized_status not in VALID_VERIFICATION_STATUSES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status filter '{status}'. Valid statuses: {', '.join(sorted(VALID_VERIFICATION_STATUSES))}.",
+        )
+    records = list_evidence_claims(db=db, status_filter=normalized_status, limit=limit)
+    return [EvidenceClaimResponse(**item) for item in records]
+
+
+@router.get("/claims/{claim_id}", response_model=EvidenceClaimResponse)
+def get_single_claim(
+    claim_id: int,
+    db: Session = Depends(get_db),
+) -> EvidenceClaimResponse:
+    """Retrieve a single stored evidence claim and its verification audit trail."""
+    claim = db.query(EvidenceClaim).filter(EvidenceClaim.id == claim_id).first()
+    if claim is None:
+        raise HTTPException(status_code=404, detail=f"Evidence claim #{claim_id} was not found.")
+    return EvidenceClaimResponse(**serialize_claim_record(claim))
+
+
+@router.get("/history", response_model=List[VerificationAuditItem])
+def get_verification_audit_history(
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> List[VerificationAuditItem]:
+    """Return chronological verification history entries across submitted claims."""
+    rows = list_verification_history(db=db, limit=limit)
+    return [VerificationAuditItem(**item) for item in rows]
+
+
+@router.get("/manipulation-demos", response_model=List[ManipulationDemoCase])
+def get_manipulation_demonstrations() -> List[ManipulationDemoCase]:
+    """Return curated Phase 1 rule-based manipulation-detection demonstration cases."""
+    cases = get_manipulation_demo_cases()
+    return [ManipulationDemoCase(**item) for item in cases]

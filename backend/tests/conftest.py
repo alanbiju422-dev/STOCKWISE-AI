@@ -1,0 +1,54 @@
+"""Shared pytest fixtures with an isolated in-memory SQLite database."""
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.database import Base, get_db
+from app.main import app
+from app.services.market_data import clear_memory_cache
+from app.services.news_service import clear_news_cache
+
+
+@pytest.fixture()
+def db_session():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
+
+    # Ensure all ORM tables are registered and created cleanly
+    from app.models import evidence, market_cache, research  # noqa: F401
+
+    Base.metadata.create_all(bind=engine)
+    session = TestingSessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
+        Base.metadata.drop_all(bind=engine)
+
+
+@pytest.fixture()
+def client(db_session, monkeypatch):
+    clear_memory_cache()
+    clear_news_cache()
+    monkeypatch.setattr("app.main.init_db", lambda: None)
+
+    def _override_get_db():
+        try:
+            yield db_session
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = _override_get_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+    clear_memory_cache()
+    clear_news_cache()

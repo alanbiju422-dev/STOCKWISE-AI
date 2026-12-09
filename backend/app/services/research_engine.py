@@ -1,0 +1,611 @@
+"""Deterministic Stock Research Engine (Module 3).
+
+Calculates the experimental directional research indicator:
+    S = 0.35 * F + 0.25 * N + 0.40 * M
+where each available component (Fundamental F, Verified News N, Market M) is normalized
+to the interval [-1.0, +1.0].
+
+Core transparency & honesty rules:
+- Never silently substitute 0 for a missing component or missing metric.
+- When a component is unavailable, clearly mark it UNAVAILABLE and re-normalize weights
+  proportionally across available components, displaying both nominal and effective weights.
+- Label the result clearly as an Experimental Research Indicator — NOT a return probability,
+  NOT a directional guarantee, and NOT investment advice.
+"""
+
+from datetime import datetime, timezone
+import math
+import re
+from typing import Any, Dict, List, Optional
+
+import numpy as np
+import pandas as pd
+from sqlalchemy.orm import Session
+
+from app.models.research import ResearchHistory
+from app.services.ai_summarizer import generate_optional_ai_explanation
+from app.services.evidence_verifier import get_verified_claims_for_symbol
+from app.services.market_data import (
+    get_stock_fundamentals,
+    get_stock_history,
+    get_stock_quote,
+)
+from app.services.news_service import get_market_news
+from app.services.risk_engine import calculate_risk_analysis, compute_period_return, compute_rsi
+from app.utils.constants import EDUCATIONAL_DISCLAIMER, RESEARCH_WEIGHTS, SUPPORTED_STOCKS
+
+POSITIVE_FINANCIAL_LEXICON = {
+    "beat", "beats", "growth", "profit", "surge", "rises", "rose", "gain", "gains",
+    "strong", "expansion", "upgrade", "upgraded", "dividend", "buyback", "record",
+    "robust", "outperform", "deal", "win", "wins", "approved", "approval", "resilient",
+    "recovery", "higher", "improving", "healthy", "accelerat",
+}
+
+NEGATIVE_FINANCIAL_LEXICON = {
+    "miss", "misses", "decline", "declines", "loss", "losses", "fall", "falls", "drop",
+    "drops", "weak", "downgrade", "downgraded", "penalty", "fine", "probe", "lawsuit",
+    "slowdown", "slump", "cut", "cuts", "warning", "lower", "pressure", "headwind",
+    "headwinds", "default", "fraud", "attrition", "contraction", "negative",
+}
+
+
+def _clamp(value: float, low: float = -1.0, high: float = 1.0) -> float:
+    return max(low, min(high, value))
+
+
+def _score_pe(trailing_pe: float, sector: str) -> float:
+    """Map Trailing P/E smoothly into [-1, +1] using sector-aware reference bands."""
+    if trailing_pe <= 0:
+        return -0.75
+    # Banks typically trade at lower P/E multiples than IT/diversified conglomerates in India
+    mid = 18.0 if sector == "Banking" else 26.0
+    spread = 14.0 if sector == "Banking" else 18.0
+    return round(_clamp((mid - trailing_pe) / spread), 3)
+
+
+def _score_fundamental_component(symbol: str, fundamentals: Dict[str, Any]) -> Dict[str, Any]:
+    """Compute Fundamental Component (F) in [-1, +1] strictly from available metrics."""
+    sector = str(SUPPORTED_STOCKS[symbol]["sector"])
+    metrics: List[Dict[str, Any]] = []
+
+    pe = fundamentals.get("trailing_pe")
+    if pe is not None:
+        s = _score_pe(pe, sector)
+        metrics.append(
+            {
+                "name": "Trailing P/E Ratio",
+                "raw_value": f"{pe:.2f}x",
+                "normalized_score": s,
+                "rationale": f"Compared against indicative {sector.lower()} reference valuation band.",
+            }
+        )
+
+    roe = fundamentals.get("return_on_equity_pct")
+    if roe is not None:
+        # 12% baseline neutral, +12% swing to saturate +/-1
+        s = round(_clamp((roe - 12.0) / 12.0), 3)
+        metrics.append(
+            {
+                "name": "Return on Equity (ROE)",
+                "raw_value": f"{roe:.2f}%",
+                "normalized_score": s,
+                "rationale": "Normalized around 12% capital-efficiency midpoint.",
+            }
+        )
+
+    margin = fundamentals.get("profit_margin_pct")
+    if margin is not None:
+        s = round(_clamp((margin - 10.0) / 12.0), 3)
+        metrics.append(
+            {
+                "name": "Net Profit Margin",
+                "raw_value": f"{margin:.2f}%",
+                "normalized_score": s,
+                "rationale": "Normalized around 10% net margin midpoint.",
+            }
+        )
+
+    rev_growth = fundamentals.get("revenue_growth_pct")
+    if rev_growth is not None:
+        s = round(_clamp((rev_growth - 6.0) / 14.0), 3)
+        metrics.append(
+            {
+                "name": "Revenue Growth (YoY)",
+                "raw_value": f"{rev_growth:+.2f}%",
+                "normalized_score": s,
+                "rationale": "Normalized around 6% baseline annual revenue growth.",
+            }
+        )
+
+    dte = fundamentals.get("debt_to_equity")
+    if dte is not None and sector != "Banking":
+        # yfinance debtToEquity is typically expressed in percentage points (e.g. 42.5 = 0.425x)
+        ratio = dte / 100.0 if dte > 10.0 else dte
+        s = round(_clamp((0.8 - ratio) / 0.8), 3)
+        metrics.append(
+            {
+                "name": "Debt-to-Equity Ratio",
+                "raw_value": f"{ratio:.2f}x",
+                "normalized_score": s,
+                "rationale": "Lower corporate leverage scores positively relative to a 0.8x reference.",
+            }
+        )
+
+    if not metrics:
+        return {
+            "component": "Fundamental (F)",
+            "available": False,
+            "score": None,
+            "nominal_weight": RESEARCH_WEIGHTS["fundamental"],
+            "effective_weight": 0.0,
+            "weighted_contribution": None,
+            "metrics": [],
+            "explanation": (
+                "Fundamental component (F) is UNAVAILABLE because reliable company valuation and profitability "
+                "metrics could not be retrieved from Yahoo Finance. Not replaced with zero."
+            ),
+        }
+
+    score = round(float(np.mean([m["normalized_score"] for m in metrics])), 4)
+    note = (
+        f"Computed as the equal-weighted average of {len(metrics)} available fundamental indicators "
+        f"from Yahoo Finance ({fundamentals.get('data_status', 'LIVE')})."
+    )
+    if sector == "Banking":
+        note += " Corporate Debt-to-Equity is intentionally omitted for banks due to deposit-funded balance sheets."
+
+    return {
+        "component": "Fundamental (F)",
+        "available": True,
+        "score": score,
+        "nominal_weight": RESEARCH_WEIGHTS["fundamental"],
+        "effective_weight": RESEARCH_WEIGHTS["fundamental"],
+        "weighted_contribution": None,
+        "metrics": metrics,
+        "explanation": note,
+    }
+
+
+def _score_market_component(history_payload: Dict[str, Any], risk_payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Compute Market Component (M) in [-1, +1] from momentum, RSI, and realized volatility."""
+    points = history_payload.get("points") or []
+    closes_list = [p["close"] for p in points if p.get("close") is not None]
+    metrics: List[Dict[str, Any]] = []
+
+    if len(closes_list) >= 15:
+        closes = pd.Series(closes_list, dtype="float64")
+
+        # 1. Relative price momentum (20D return blended with distance from 20D SMA)
+        ret_20d = compute_period_return(closes, 20) if len(closes) > 20 else compute_period_return(closes, 5)
+        if ret_20d is not None:
+            sma_window = min(20, len(closes))
+            sma_val = float(closes.tail(sma_window).mean())
+            latest = float(closes.iloc[-1])
+            dist_sma_pct = ((latest - sma_val) / sma_val) * 100.0 if sma_val > 0 else 0.0
+            mom_raw = (0.65 * (ret_20d / 10.0)) + (0.35 * (dist_sma_pct / 5.0))
+            mom_score = round(float(math.tanh(mom_raw)), 3)
+            metrics.append(
+                {
+                    "name": "Relative Price Momentum",
+                    "raw_value": f"{ret_20d:+.2f}% (vs 20D SMA: {dist_sma_pct:+.2f}%)",
+                    "normalized_score": mom_score,
+                    "rationale": "Blends trailing price return with position relative to 20-day moving average via tanh scaling.",
+                }
+            )
+
+        # 2. 14-day RSI
+        rsi = risk_payload.get("rsi_14")
+        if rsi is None:
+            rsi = compute_rsi(closes, 14)
+        if rsi is not None:
+            # Constructive trend between 50-68, soft below 45, mild caution above 75 (stretched)
+            if rsi <= 70.0:
+                rsi_score = round(_clamp((rsi - 50.0) / 25.0), 3)
+            else:
+                # Taper extreme overbought readings gently rather than rewarding blow-off moves linearly
+                rsi_score = round(_clamp(0.8 - ((rsi - 70.0) / 15.0)), 3)
+            metrics.append(
+                {
+                    "name": "14-Day RSI",
+                    "raw_value": f"{rsi:.2f} ({risk_payload.get('rsi_signal', 'Calculated')})",
+                    "normalized_score": rsi_score,
+                    "rationale": "Positive in constructive 50–70 zone; tapers when stretched above 70 or weak below 45.",
+                }
+            )
+
+        # 3. Historical Volatility Stability
+        vol = risk_payload.get("historical_volatility_pct")
+        if vol is not None:
+            vol_score = round(_clamp((24.0 - vol) / 18.0), 3)
+            metrics.append(
+                {
+                    "name": "Annualized Volatility Stability",
+                    "raw_value": f"{vol:.2f}%",
+                    "normalized_score": vol_score,
+                    "rationale": "Lower realized volatility relative to a 24% Indian large-cap reference supports stability.",
+                }
+            )
+
+    if not metrics:
+        return {
+            "component": "Market (M)",
+            "available": False,
+            "score": None,
+            "nominal_weight": RESEARCH_WEIGHTS["market"],
+            "effective_weight": 0.0,
+            "weighted_contribution": None,
+            "metrics": [],
+            "explanation": (
+                "Market component (M) is UNAVAILABLE due to insufficient historical OHLCV price data. "
+                "Not replaced with zero."
+            ),
+        }
+
+    score = round(float(np.mean([m["normalized_score"] for m in metrics])), 4)
+    return {
+        "component": "Market (M)",
+        "available": True,
+        "score": score,
+        "nominal_weight": RESEARCH_WEIGHTS["market"],
+        "effective_weight": RESEARCH_WEIGHTS["market"],
+        "weighted_contribution": None,
+        "metrics": metrics,
+        "explanation": (
+            f"Derived deterministically from {len(metrics)} historical market indicators "
+            f"across {len(closes_list)} trading bars ({history_payload.get('data_status', 'LIVE')})."
+        ),
+    }
+
+
+def _lexicon_polarity(text: str) -> Optional[float]:
+    words = re.findall(r"[a-zA-Z]{3,}", (text or "").lower())
+    pos = sum(1 for w in words if w in POSITIVE_FINANCIAL_LEXICON)
+    neg = sum(1 for w in words if w in NEGATIVE_FINANCIAL_LEXICON)
+    total = pos + neg
+    if total == 0:
+        return 0.0
+    return round(_clamp((pos - neg) / float(total)), 3)
+
+
+def _score_news_component(
+    db: Session,
+    symbol: str,
+    include_live_news: bool = True,
+) -> Dict[str, Any]:
+    """Compute News Component (N) strictly from verified claims or live verified-source news.
+
+    Never uses sample news or unverified claims. Marks N UNAVAILABLE if no qualifying items exist.
+    """
+    verified_texts: List[Dict[str, str]] = []
+
+    # 1. Include user/analyst claims in SQLite that actually achieved VERIFIED status for this stock
+    verified_claims = get_verified_claims_for_symbol(db, symbol)
+    for claim in verified_claims:
+        verified_texts.append(
+            {
+                "label": f"Verified Claim #{claim.id}",
+                "source": claim.source_domain or "Verified source",
+                "text": claim.claim_text,
+            }
+        )
+
+    # 2. Include live (non-sample!) news headlines strictly from VERIFIED SOURCE publishers
+    if include_live_news:
+        try:
+            news_payload = get_market_news(symbol=symbol, limit_per_stock=5)
+            if not news_payload.get("is_sample_fallback"):
+                for item in news_payload.get("items") or []:
+                    if not item.get("is_sample") and item.get("verification_status") == "VERIFIED SOURCE":
+                        verified_texts.append(
+                            {
+                                "label": item.get("source_name") or "Verified News",
+                                "source": item.get("source_url") or "",
+                                "text": f"{item.get('headline', '')} {item.get('summary') or ''}".strip(),
+                            }
+                        )
+        except Exception:
+            pass
+
+    if not verified_texts:
+        return {
+            "component": "News (N)",
+            "available": False,
+            "score": None,
+            "nominal_weight": RESEARCH_WEIGHTS["news"],
+            "effective_weight": 0.0,
+            "weighted_contribution": None,
+            "metrics": [],
+            "verified_item_count": 0,
+            "explanation": (
+                "News component (N) is UNAVAILABLE because no verified claims or live verified-source "
+                "news articles are currently available for this stock. Sample or unverified items are excluded, "
+                "and N is NOT silently replaced with zero."
+            ),
+        }
+
+    polarities: List[float] = []
+    metrics: List[Dict[str, Any]] = []
+    for entry in verified_texts[:6]:
+        pol = _lexicon_polarity(entry["text"])
+        if pol is not None:
+            polarities.append(pol)
+            metrics.append(
+                {
+                    "name": entry["label"],
+                    "raw_value": entry["text"][:90] + ("..." if len(entry["text"]) > 90 else ""),
+                    "normalized_score": pol,
+                    "rationale": f"Transparent financial-lexicon polarity from verified source ({entry['source']}).",
+                }
+            )
+
+    score = round(float(np.mean(polarities)), 4)
+    return {
+        "component": "News (N)",
+        "available": True,
+        "score": score,
+        "nominal_weight": RESEARCH_WEIGHTS["news"],
+        "effective_weight": RESEARCH_WEIGHTS["news"],
+        "weighted_contribution": None,
+        "metrics": metrics,
+        "verified_item_count": len(verified_texts),
+        "explanation": (
+            f"Calculated strictly from {len(verified_texts)} verified-source item(s) using a transparent "
+            "financial-lexicon polarity scale in [-1, +1]. Unverified claims and sample news are excluded."
+        ),
+    }
+
+
+def _classify_experimental_score(score: Optional[float]) -> str:
+    if score is None:
+        return "Insufficient Data"
+    if score >= 0.35:
+        return "Constructive Research Tilt (Experimental)"
+    if score >= 0.10:
+        return "Mildly Positive Tilt (Experimental)"
+    if score > -0.10:
+        return "Neutral / Balanced (Experimental)"
+    if score > -0.35:
+        return "Mildly Cautious Tilt (Experimental)"
+    return "Cautious / Weak Tilt (Experimental)"
+
+
+def _build_trend_and_observations(
+    symbol: str,
+    quote: Dict[str, Any],
+    fundamentals: Dict[str, Any],
+    risk: Dict[str, Any],
+    overall_score: Optional[float],
+    missing_components: List[str],
+) -> Dict[str, Any]:
+    company = SUPPORTED_STOCKS[symbol]["company_name"]
+    observations: List[str] = []
+
+    price = quote.get("current_price")
+    pct = quote.get("percent_change")
+    if price is not None:
+        pct_str = f" ({pct:+.2f}% vs previous close)" if pct is not None else ""
+        observations.append(
+            f"Latest retrieved NSE price for {company} is INR {price:,.2f}{pct_str} "
+            f"[{quote.get('data_status', 'UNKNOWN')} data]."
+        )
+    else:
+        observations.append(f"Live quote data for {company} is currently unavailable; no placeholder price is shown.")
+
+    ret_20d = risk.get("recent_change_20d_pct")
+    rsi_14 = risk.get("rsi_14")
+    vol = risk.get("historical_volatility_pct")
+    if ret_20d is not None:
+        direction = "upward" if ret_20d > 1.5 else ("downward" if ret_20d < -1.5 else "sideways")
+        trend_summary = (
+            f"Trailing 20-trading-day price action shows a {direction} drift of {ret_20d:+.2f}% "
+            f"with historical risk classified as {risk.get('risk_level', 'Unavailable')}."
+        )
+        ret_5d = risk.get("recent_change_5d_pct")
+        ret_5d_str = f"{ret_5d:+.2f}%" if ret_5d is not None else "N/A"
+        observations.append(f"20-trading-day price movement: {ret_20d:+.2f}% (5-day: {ret_5d_str}).")
+    else:
+        trend_summary = "Historical price series is currently unavailable to summarize short-term market trend."
+
+    if rsi_14 is not None and vol is not None:
+        observations.append(
+            f"Technical indicators show 14-day RSI at {rsi_14:.1f} ({risk.get('rsi_signal')}) "
+            f"and annualized volatility at {vol:.2f}%."
+        )
+
+    if fundamentals.get("trailing_pe") is not None:
+        roe_part = (
+            f" and ROE of {fundamentals['return_on_equity_pct']:.1f}%"
+            if fundamentals.get("return_on_equity_pct") is not None
+            else ""
+        )
+        observations.append(
+            f"Available Yahoo Finance fundamentals report a trailing P/E of {fundamentals['trailing_pe']:.2f}x{roe_part}."
+        )
+    else:
+        observations.append("Company valuation ratios from Yahoo Finance were unavailable during this request.")
+
+    if missing_components:
+        observations.append(
+            f"Transparency notice: {', '.join(missing_components)} unavailable and excluded from weighted averaging "
+            "via proportional weight re-normalization (not substituted with zero)."
+        )
+
+    if overall_score is not None:
+        observations.append(
+            f"Experimental directional indicator S = {overall_score:+.2f} on [-1.00, +1.00]; "
+            "for educational research context only — not a return probability or forecast."
+        )
+
+    return {
+        "market_trend_summary": trend_summary,
+        "observations": observations,
+    }
+
+
+def run_stock_research(
+    symbol: str,
+    db: Session,
+    force_refresh: bool = False,
+    include_live_news: bool = True,
+    persist_history: bool = True,
+) -> Dict[str, Any]:
+    """Execute complete deterministic stock research report and persist history in SQLite."""
+    if symbol not in SUPPORTED_STOCKS:
+        raise ValueError(f"Unsupported stock symbol '{symbol}'.")
+
+    meta = SUPPORTED_STOCKS[symbol]
+    quote = get_stock_quote(symbol, db=db, force_refresh=force_refresh)
+    history = get_stock_history(symbol, range_key="6M", db=db, force_refresh=force_refresh)
+    fundamentals = get_stock_fundamentals(symbol, db=db, force_refresh=force_refresh)
+    risk = calculate_risk_analysis(symbol, history)
+
+    comp_f = _score_fundamental_component(symbol, fundamentals)
+    comp_n = _score_news_component(db, symbol, include_live_news=include_live_news)
+    comp_m = _score_market_component(history, risk)
+
+    components = [comp_f, comp_n, comp_m]
+    available_components = [c for c in components if c["available"] and c["score"] is not None]
+    missing_names = [c["component"] for c in components if not c["available"]]
+
+    weight_sum = sum(c["nominal_weight"] for c in available_components)
+
+    if weight_sum <= 0:
+        overall_score: Optional[float] = None
+        weight_handling_explanation = (
+            "All three research components (F, N, M) are currently unavailable. "
+            "No directional score is calculated because STOCKWISE AI does not substitute missing data with zero."
+        )
+    else:
+        total = 0.0
+        for comp in components:
+            if comp["available"] and comp["score"] is not None:
+                eff_w = round(comp["nominal_weight"] / weight_sum, 4)
+                contrib = round(eff_w * comp["score"], 4)
+                comp["effective_weight"] = eff_w
+                comp["weighted_contribution"] = contrib
+                total += contrib
+            else:
+                comp["effective_weight"] = 0.0
+                comp["weighted_contribution"] = None
+
+        overall_score = round(_clamp(total, -1.0, 1.0), 4)
+        if missing_names:
+            eff_parts = [
+                f"{c['component']}: {c['effective_weight'] * 100:.1f}%"
+                for c in available_components
+            ]
+            weight_handling_explanation = (
+                f"Base formula is S = 0.35F + 0.25N + 0.40M. Because {', '.join(missing_names)} "
+                f"is unavailable, weights were transparently re-normalized across available components "
+                f"({', '.join(eff_parts)}) instead of silently substituting zero."
+            )
+        else:
+            weight_handling_explanation = (
+                "All three components (F, N, M) are available and combined using exact nominal weights: "
+                "S = 0.35F + 0.25N + 0.40M."
+            )
+
+    signal_label = _classify_experimental_score(overall_score)
+    narrative = _build_trend_and_observations(
+        symbol=symbol,
+        quote=quote,
+        fundamentals=fundamentals,
+        risk=risk,
+        overall_score=overall_score,
+        missing_components=missing_names,
+    )
+
+    now = datetime.now(timezone.utc)
+    if persist_history:
+        history_record = ResearchHistory(
+            stock_symbol=symbol,
+            research_score=overall_score,
+            fundamental_component=comp_f["score"],
+            news_component=comp_n["score"],
+            market_component=comp_m["score"],
+            data_availability_note=weight_handling_explanation,
+            analysis_timestamp=now,
+        )
+        db.add(history_record)
+        db.commit()
+
+    ai_summary = generate_optional_ai_explanation(
+        {
+            "symbol": symbol,
+            "company_name": meta["company_name"],
+            "overall_score": overall_score,
+            "signal_label": signal_label,
+            "fundamental_score": comp_f["score"],
+            "news_score": comp_n["score"],
+            "market_score": comp_m["score"],
+            "risk_level": risk.get("risk_level"),
+            "data_availability_summary": weight_handling_explanation,
+        }
+    )
+
+    return {
+        "symbol": symbol,
+        "company_name": meta["company_name"],
+        "sector": meta["sector"],
+        "exchange": meta["exchange"],
+        "currency": meta["currency"],
+        "quote": quote,
+        "fundamentals": fundamentals,
+        "risk": risk,
+        "research_score": {
+            "indicator_label": "Experimental Research Indicator",
+            "formula": "S = 0.35F + 0.25N + 0.40M",
+            "overall_score": overall_score,
+            "signal_label": signal_label,
+            "fundamental": comp_f,
+            "news": comp_n,
+            "market": comp_m,
+            "missing_components": missing_names,
+            "weight_handling_explanation": weight_handling_explanation,
+            "limitations": [
+                "Experimental deterministic research indicator — NOT a probability of future stock returns.",
+                "Does NOT guarantee market direction or replace audited financial statement analysis.",
+                "Relies on publicly available Yahoo Finance data and verified sources present at analysis time.",
+            ],
+        },
+        "market_trend_summary": narrative["market_trend_summary"],
+        "observations": narrative["observations"],
+        "ai_explanation": ai_summary,
+        "analyzed_at": now.isoformat(),
+        "disclaimer": EDUCATIONAL_DISCLAIMER,
+    }
+
+
+def list_research_history(
+    db: Session,
+    symbol: Optional[str] = None,
+    limit: int = 25,
+) -> List[Dict[str, Any]]:
+    query = db.query(ResearchHistory)
+    if symbol:
+        query = query.filter(ResearchHistory.stock_symbol == symbol.upper())
+    rows = (
+        query.order_by(ResearchHistory.analysis_timestamp.desc(), ResearchHistory.id.desc())
+        .limit(limit)
+        .all()
+    )
+    items: List[Dict[str, Any]] = []
+    for row in rows:
+        ts = (
+            row.analysis_timestamp.replace(tzinfo=timezone.utc).isoformat()
+            if row.analysis_timestamp and row.analysis_timestamp.tzinfo is None
+            else row.analysis_timestamp.isoformat()
+        )
+        items.append(
+            {
+                "id": row.id,
+                "stock_symbol": row.stock_symbol,
+                "research_score": row.research_score,
+                "fundamental_component": row.fundamental_component,
+                "news_component": row.news_component,
+                "market_component": row.market_component,
+                "data_availability_note": row.data_availability_note,
+                "analysis_timestamp": ts,
+            }
+        )
+    return items

@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  body {
+    @apply bg-canvas-light text-slate-900 dark:bg-canvas-dark dark:text-slate-100;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply rounded-xl border border-slate-200/90 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900/90;
+  }
+
+  .panel-header {
+    @apply flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800/80;
+  }
+
+  .metric-value {
+    @apply font-mono tabular-nums tracking-tight;
+  }
+}
