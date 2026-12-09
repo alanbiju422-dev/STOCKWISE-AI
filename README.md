@@ -506,13 +506,14 @@ Always verify material corporate and regulatory disclosures via official NSE, BS
 
 ---
 
-## 23. Contributors and License
+## 23. Contributor and License
 
-### Contributors
+### 👨‍💻 Contributor
 
-> *Pending manual completion before Hack2Skill submission — replace with actual team member details:*
+Alan Biju — Solo Developer  
+GitHub: [@alanbiju422-dev](https://github.com/alanbiju422-dev)
 
-- `[Contributor Name]` — `[Role]` — `[@github-handle]`
+This project is independently developed and submitted by a solo participant for PromptWaves 2026.
 
 ### License
 
