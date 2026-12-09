@@ -1,9 +1,11 @@
 """Application configuration loaded from environment variables."""
 
 from functools import lru_cache
-from typing import List
+from typing import List, Optional
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_SQLITE_URL = "sqlite:///./stockwise.db"
 
 
 class Settings(BaseSettings):
@@ -20,9 +22,15 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_host: str = "127.0.0.1"
     app_port: int = 8000
+    # Render injects PORT dynamically for deployed web services
+    port: Optional[int] = None
 
-    database_url: str = "sqlite:///./stockwise.db"
+    # Empty or unset DATABASE_URL falls back cleanly to local SQLite
+    database_url: str = DEFAULT_SQLITE_URL
+
+    # Comma-separated allowed origins (include deployed Vercel origin alongside local dev origins)
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+    cors_origin_regex: str = ""
 
     market_cache_ttl_seconds: int = 300
     http_timeout_seconds: int = 8
@@ -33,8 +41,23 @@ class Settings(BaseSettings):
     news_api_key: str = ""
 
     @property
+    def effective_port(self) -> int:
+        return self.port if self.port is not None else self.app_port
+
+    @property
     def cors_origin_list(self) -> List[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        """Parse comma-separated origins and strip trailing slashes for exact Starlette CORS matching."""
+        origins: List[str] = []
+        for raw in self.cors_origins.split(","):
+            cleaned = raw.strip().rstrip("/")
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+        return origins
+
+    @property
+    def effective_cors_origin_regex(self) -> Optional[str]:
+        cleaned = (self.cors_origin_regex or "").strip()
+        return cleaned if cleaned else None
 
     @property
     def gemini_configured(self) -> bool:

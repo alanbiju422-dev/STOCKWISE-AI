@@ -31,7 +31,7 @@ export function MarketNewsPage() {
       const res = await api.getMarketNews(symbolFilter, forceRefresh);
       setNewsData(res);
     } catch (err) {
-      setError(err?.message || 'Unable to retrieve market news feed.');
+      setError(err);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -122,7 +122,7 @@ export function MarketNewsPage() {
       ) : error && !newsData ? (
         <ErrorPanel
           title="Unable to load market news"
-          message={error}
+          error={error}
           onRetry={() => loadNews(selectedSymbol, true)}
         />
       ) : items.length === 0 ? (

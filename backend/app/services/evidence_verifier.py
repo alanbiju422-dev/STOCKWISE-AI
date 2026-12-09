@@ -1,10 +1,10 @@
 """Financial Evidence Verification Service (Module 4).
 
 Design guarantees:
-- Preserves original submitted claim text and source URL verbatim in SQLite.
+- Preserves original submitted claim text and source URL verbatim in the database.
 - Never marks an unverified claim as VERIFIED.
 - Treats all fetched external webpage content strictly as untrusted text (no code execution).
-- Protects against SSRF by blocking local/private network targets and validating redirects.
+- Protects against SSRF by blocking local/private network targets and validating every redirect hop before following.
 - Returns SOURCE UNAVAILABLE or NEEDS VERIFICATION if an external source cannot be accessed.
 """
 
@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 import httpx
@@ -74,7 +75,7 @@ def _extract_numeric_tokens(text: str) -> List[str]:
 
 
 def _fetch_external_source(url: str) -> Tuple[bool, Optional[str], Optional[str], Optional[str]]:
-    """Safely fetch text from an external HTTP(S) URL.
+    """Safely fetch text from an external HTTP(S) URL with pre-hop redirect SSRF validation.
 
     Returns: (success, page_title, extracted_text, error_reason)
     """
@@ -82,52 +83,71 @@ def _fetch_external_source(url: str) -> Tuple[bool, Optional[str], Optional[str]
         "User-Agent": "StockwiseAI-Phase1-Verifier/0.1 (+educational-research; non-commercial)",
         "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
     }
+    max_redirects = 4
+    redirect_statuses = {301, 302, 303, 307, 308}
 
     try:
+        current_url = url
+        raw_bytes: Optional[bytes] = None
+
         with httpx.Client(
             timeout=settings.http_timeout_seconds,
-            follow_redirects=True,
-            max_redirects=4,
+            follow_redirects=False,
             headers=headers,
         ) as client:
-            with client.stream("GET", url) as response:
-                # Re-verify final redirected URL against SSRF policy
-                final_inspection = inspect_source_url(str(response.url))
-                if not final_inspection.is_safe_to_fetch:
-                    return (
-                        False,
-                        None,
-                        None,
-                        f"Redirected destination was blocked by security policy: {final_inspection.rejection_reason}",
-                    )
+            for hop in range(max_redirects + 1):
+                with client.stream("GET", current_url) as response:
+                    if response.status_code in redirect_statuses:
+                        location = response.headers.get("location")
+                        if not location:
+                            return False, None, None, f"Source returned redirect HTTP {response.status_code} without a target location."
+                        if hop >= max_redirects:
+                            return False, None, None, f"Source exceeded maximum allowed redirects ({max_redirects})."
 
-                if response.status_code >= 400:
-                    return (
-                        False,
-                        None,
-                        None,
-                        f"Source server returned HTTP {response.status_code}.",
-                    )
+                        next_url = urljoin(str(response.url), location)
+                        hop_inspection = inspect_source_url(next_url)
+                        if not hop_inspection.is_safe_to_fetch:
+                            return (
+                                False,
+                                None,
+                                None,
+                                f"Redirected destination was blocked by security policy: {hop_inspection.rejection_reason}",
+                            )
+                        current_url = hop_inspection.normalized_url or next_url
+                        continue
 
-                content_type = (response.headers.get("content-type") or "").lower()
-                if content_type and not any(
-                    allowed in content_type for allowed in ("text/html", "text/plain", "application/xhtml", "application/xml", "text/xml")
-                ):
-                    return (
-                        False,
-                        None,
-                        None,
-                        f"Unsupported non-text content type '{content_type.split(';')[0]}' for Phase 1 HTML/text verification.",
-                    )
+                    if response.status_code >= 400:
+                        return (
+                            False,
+                            None,
+                            None,
+                            f"Source server returned HTTP {response.status_code}.",
+                        )
 
-                chunks: List[bytes] = []
-                total_bytes = 0
-                for chunk in response.iter_bytes():
-                    chunks.append(chunk)
-                    total_bytes += len(chunk)
-                    if total_bytes >= MAX_FETCH_BYTES:
-                        break
-                raw_bytes = b"".join(chunks)
+                    content_type = (response.headers.get("content-type") or "").lower()
+                    if content_type and not any(
+                        allowed in content_type
+                        for allowed in ("text/html", "text/plain", "application/xhtml", "application/xml", "text/xml")
+                    ):
+                        return (
+                            False,
+                            None,
+                            None,
+                            f"Unsupported non-text content type '{content_type.split(';')[0]}' for Phase 1 HTML/text verification.",
+                        )
+
+                    chunks: List[bytes] = []
+                    total_bytes = 0
+                    for chunk in response.iter_bytes():
+                        chunks.append(chunk)
+                        total_bytes += len(chunk)
+                        if total_bytes >= MAX_FETCH_BYTES:
+                            break
+                    raw_bytes = b"".join(chunks)
+                    break
+
+        if raw_bytes is None:
+            return False, None, None, "Could not retrieve readable content from the source URL."
 
         decoded = raw_bytes.decode("utf-8", errors="ignore")
         soup = BeautifulSoup(decoded, "html.parser")
@@ -354,10 +374,14 @@ def verify_and_store_claim(
                     reasons.append(f"domain '{inspection.domain}' is not on the curated primary/established financial registry")
                 if overlap < 0.45:
                     reasons.append(f"partial textual overlap ({int(overlap * 100)}%)")
+                if corroboration["claim_numbers"] and numeric_ratio < 0.5:
+                    reasons.append(f"partial numerical match ({int(numeric_ratio * 100)}%)")
                 if high_severity_flags:
                     reasons.append(
                         "triggered rule checks: " + ", ".join(f["title"] for f in high_severity_flags)
                     )
+                if not reasons:
+                    reasons.append("insufficient independent primary-source corroboration")
                 explanation = (
                     "Source content was retrieved, but evidence remains insufficient for VERIFIED status because "
                     + "; ".join(reasons)

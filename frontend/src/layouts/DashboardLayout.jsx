@@ -1,19 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
+  Clock,
   Info,
   LayoutDashboard,
   Menu,
   Moon,
   Newspaper,
+  RefreshCw,
   Search,
   ShieldCheck,
   Sun,
   X,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, subscribeBackendConnection } from '../services/api';
 import { SUPPORTED_STOCK_LIST } from '../utils/formatters';
 
 const NAV_ITEMS = [
@@ -51,25 +53,39 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selectedQuickStock, setSelectedQuickStock] = useState('');
   const [health, setHealth] = useState(null);
+  const [checkingHealth, setCheckingHealth] = useState(true);
+  const [conn, setConn] = useState({ status: 'idle', isWakingUp: false });
   const location = useLocation();
   const navigate = useNavigate();
 
   const meta = PAGE_META[location.pathname] || PAGE_META['/'];
 
-  useEffect(() => {
-    let active = true;
-    api
-      .getHealth()
-      .then((res) => {
-        if (active) setHealth(res);
-      })
-      .catch(() => {
-        if (active) setHealth({ status: 'offline' });
+  useEffect(() => subscribeBackendConnection(setConn), []);
+
+  const checkHealth = useCallback(async () => {
+    setCheckingHealth(true);
+    try {
+      const res = await api.getHealth();
+      setHealth(res);
+    } catch (err) {
+      setHealth({
+        status: err?.code === 'TIMEOUT' || err?.code === 'BACKEND_STARTING' ? 'waking' : 'offline',
       });
-    return () => {
-      active = false;
-    };
+    } finally {
+      setCheckingHealth(false);
+    }
   }, []);
+
+  useEffect(() => {
+    checkHealth();
+  }, [checkHealth]);
+
+  // Re-sync sidebar health status automatically if another page call succeeds after a cold start
+  useEffect(() => {
+    if (conn.status === 'online' && health && health.status !== 'ok' && health.status !== 'degraded' && !checkingHealth) {
+      checkHealth();
+    }
+  }, [conn.status, health, checkingHealth, checkHealth]);
 
   const handleQuickStockSelect = (e) => {
     const sym = e.target.value;
@@ -81,6 +97,32 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
   };
 
   const apiConnected = health?.status === 'ok';
+  const apiDegraded = health?.status === 'degraded';
+  const apiWaking = conn.isWakingUp || checkingHealth || health?.status === 'waking';
+
+  const statusLabel = apiWaking
+    ? 'Waking up'
+    : apiConnected
+      ? 'Online'
+      : apiDegraded
+        ? 'Degraded'
+        : 'Unavailable';
+
+  const statusTextClass = apiWaking
+    ? 'text-amber-600 dark:text-amber-400'
+    : apiConnected
+      ? 'text-emerald-600 dark:text-emerald-400'
+      : apiDegraded
+        ? 'text-amber-600 dark:text-amber-400'
+        : 'text-rose-600 dark:text-rose-400';
+
+  const statusDotClass = apiWaking
+    ? 'animate-pulse bg-amber-500'
+    : apiConnected
+      ? 'bg-emerald-500'
+      : apiDegraded
+        ? 'bg-amber-500'
+        : 'bg-rose-500';
 
   return (
     <div className="min-h-screen bg-canvas-light text-slate-900 dark:bg-canvas-dark dark:text-slate-100">
@@ -113,7 +155,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
                 STOCKWISE <span className="text-accent-600 dark:text-emerald-400">AI</span>
               </div>
               <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Phase 1 · NSE Research
+                Phase 1 Checkpoint · NSE
               </div>
             </div>
           </button>
@@ -163,22 +205,23 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
               <Activity className="h-3.5 w-3.5" />
               Backend API
             </span>
-            <span
-              className={`inline-flex items-center gap-1.5 font-mono text-[11px] font-medium ${
-                health === null
-                  ? 'text-slate-400'
-                  : apiConnected
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-rose-600 dark:text-rose-400'
-              }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  health === null ? 'bg-slate-400' : apiConnected ? 'bg-emerald-500' : 'bg-rose-500'
-                }`}
-              />
-              {health === null ? 'Checking' : apiConnected ? 'Online' : 'Offline'}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className={`inline-flex items-center gap-1.5 font-mono text-[11px] font-medium ${statusTextClass}`}>
+                <span className={`h-2 w-2 rounded-full ${statusDotClass}`} />
+                {statusLabel}
+              </span>
+              {!apiWaking && !apiConnected && (
+                <button
+                  type="button"
+                  onClick={checkHealth}
+                  title="Retry backend connection"
+                  aria-label="Retry backend connection"
+                  className="rounded p-0.5 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                </button>
+              )}
+            </div>
           </div>
           <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
             Educational research platform only. No real-money trading, brokerage links, or investment advice.
@@ -240,6 +283,19 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
             </div>
           </div>
         </header>
+
+        {/* Cold-start notice banner shown only when backend requests take >4 seconds */}
+        {conn.isWakingUp && (
+          <div className="border-b border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200 sm:px-6 lg:px-8">
+            <div className="mx-auto flex max-w-7xl items-center gap-2">
+              <Clock className="h-4 w-4 shrink-0 animate-pulse text-amber-600 dark:text-amber-400" />
+              <span>
+                <strong>Waking up backend service:</strong> Free-tier Render web services spin down after inactivity, so
+                the first request can take 30–60 seconds. Your data will appear automatically once ready.
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Page Main */}
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">

@@ -1,6 +1,7 @@
 {
   "name": "stockwise-ai-frontend",
   "version": "0.1.0",
+  "description": "STOCKWISE AI — Verify the Market. Challenge the Signals. Phase 1 React + Vite frontend for Indian equity research and evidence verification.",
   "private": true,
   "type": "module",
   "scripts": {

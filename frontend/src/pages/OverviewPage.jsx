@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
@@ -61,7 +62,7 @@ export function OverviewPage() {
       if (news) setNewsData(news);
       setRecentClaims(Array.isArray(claims) ? claims : []);
     } catch (err) {
-      setOverviewError(err?.message || 'Failed to load market overview.');
+      setOverviewError(err);
     } finally {
       setOverviewLoading(false);
       setRefreshing(false);
@@ -122,14 +123,38 @@ export function OverviewPage() {
     return (
       <ErrorPanel
         title="Could not load STOCKWISE AI overview"
-        message={overviewError}
+        error={overviewError}
         onRetry={() => loadOverview(true)}
       />
     );
   }
 
+  const allMarketQuotesUnavailable =
+    overview &&
+    benchmark?.data_status === 'UNAVAILABLE' &&
+    stocks.length > 0 &&
+    stocks.every((s) => s.data_status === 'UNAVAILABLE');
+
   return (
     <div className="space-y-6">
+      {/* Clear distinction when backend API is online but upstream market data feed failed */}
+      {allMarketQuotesUnavailable && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div>
+              <div className="font-semibold">
+                Market Data Feed Unavailable (Backend API Connected)
+              </div>
+              <p className="mt-0.5 leading-relaxed opacity-90">
+                The STOCKWISE AI backend is online, but upstream Yahoo Finance NSE quotes could not be retrieved and no
+                prior cached snapshot exists yet. No simulated prices are invented — click Refresh Data to retry.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Benchmark Index Overview Bar (NIFTY 50) */}
       <section className="panel p-5">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -422,7 +447,7 @@ export function OverviewPage() {
             {recentClaims.length === 0 ? (
               <EmptyPanel
                 title="No claims verified yet"
-                description="Submit a financial headline, rumour, or earnings claim in the Evidence Verification workspace to inspect its credibility and log it in SQLite."
+                description="Submit a financial headline, rumour, or earnings claim in the Evidence Verification workspace to inspect its credibility and store it in the verification database."
                 action={
                   <button
                     type="button"

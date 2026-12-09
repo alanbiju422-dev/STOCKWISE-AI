@@ -20,7 +20,7 @@ def get_research_history(
     limit: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ) -> List[ResearchHistoryItem]:
-    """Return persisted deterministic research engine calculation history from SQLite."""
+    """Return persisted deterministic research engine calculation history from the database."""
     normalized = validate_stock_symbol(symbol) if symbol else None
     if normalized and normalized not in SUPPORTED_STOCKS:
         raise HTTPException(
@@ -35,7 +35,7 @@ def get_research_history(
 def get_stock_research(
     symbol: str,
     refresh: bool = Query(default=False, description="Force fresh market & fundamental data retrieval."),
-    persist: bool = Query(default=True, description="Persist this research snapshot in SQLite history."),
+    persist: bool = Query(default=True, description="Persist this research snapshot in database history."),
     db: Session = Depends(get_db),
 ) -> StockResearchResponse:
     """Run the deterministic directional research engine (S = 0.35F + 0.25N + 0.40M) for a stock."""

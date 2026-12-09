@@ -30,7 +30,7 @@ def submit_and_verify_claim(
     request: EvidenceSubmitRequest,
     db: Session = Depends(get_db),
 ) -> EvidenceClaimResponse:
-    """Submit a financial claim and optional source URL for deterministic verification and SQLite persistence."""
+    """Submit a financial claim and optional source URL for deterministic verification and database persistence."""
     if request.related_symbol:
         normalized = request.related_symbol.strip().upper()
         if normalized not in SUPPORTED_STOCKS:
@@ -57,7 +57,7 @@ def get_submitted_claims(
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
 ) -> List[EvidenceClaimResponse]:
-    """List submitted financial claims stored in SQLite."""
+    """List submitted financial claims stored in the database."""
     normalized_status = status.strip().upper() if status else None
     if normalized_status and normalized_status not in VALID_VERIFICATION_STATUSES:
         raise HTTPException(

@@ -1,37 +1,67 @@
-# Python
+# Python bytecode, packaging, and test caches
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
-venv/
-.venv/
-env/
+*.egg-info/
+*.egg
+build/
+dist/
 .pytest_cache/
 .coverage
 htmlcov/
 
-# Environment and secrets
-.env
-backend/.env
-frontend/.env
-frontend/.env.local
+# Virtual environments
+.venv/
+venv/
+env/
 
-# SQLite databases
+# Environment variables, private keys, and secrets
+.env
+.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+secrets.*
+
+# Local SQLite databases, WAL/journal files, and backups
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
 *.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 *.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.db.bak
+*.sql.bak
 backend/data/
 
-# Node / Frontend
+# Node, Vite, and Vercel local artifacts
 node_modules/
-frontend/node_modules/
-frontend/dist/
-frontend/.vite/
+.vite/
+.vercel/
 npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 
-# OS / Editors
+# Editor and operating system temporary files
 .DS_Store
 Thumbs.db
-.vscode/
+Desktop.ini
 .idea/
+.vscode/
+*.swp
+*.swo
+*.bak
+*.tmp
+*~

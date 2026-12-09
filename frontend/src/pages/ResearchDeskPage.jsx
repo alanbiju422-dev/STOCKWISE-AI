@@ -70,7 +70,7 @@ export function ResearchDeskPage() {
       const log = await api.getResearchHistory(targetSymbol, 10).catch(() => []);
       setResearchLog(Array.isArray(log) ? log : []);
     } catch (err) {
-      setError(err?.message || 'Unable to run stock research engine.');
+      setError(err);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -151,7 +151,7 @@ export function ResearchDeskPage() {
       ) : error && !research ? (
         <ErrorPanel
           title={`Research Desk unavailable for ${symbol}`}
-          message={error}
+          error={error}
           onRetry={() => loadResearch(symbol, true)}
         />
       ) : (
@@ -291,7 +291,7 @@ export function ResearchDeskPage() {
             {/* Basic Risk Analysis (Module 7) */}
             <RiskMetricsPanel risk={research.risk} />
 
-            {/* Persisted Research History (SQLite) */}
+            {/* Persisted Research History */}
             <section className="panel">
               <div className="panel-header">
                 <div className="flex items-center gap-2">
@@ -301,7 +301,7 @@ export function ResearchDeskPage() {
                       Persisted Research History ({symbol})
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Stored in SQLite `research_history` table for score auditability
+                      Stored in the persistent `research_history` table (PostgreSQL on Render / SQLite locally)
                     </p>
                   </div>
                 </div>

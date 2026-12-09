@@ -1,36 +1,210 @@
 /**
  * Centralized REST API client for STOCKWISE AI backend.
- * Uses Vite proxy (/api -> http://127.0.0.1:8000) by default, or VITE_API_BASE_URL when configured.
+ *
+ * Environment resolution:
+ * - Local development: leave VITE_API_BASE_URL empty to use Vite's /api proxy.
+ * - Cloud deployment (Vercel): set VITE_API_BASE_URL to your Render backend origin
+ *   (e.g. https://stockwise-ai-backend.onrender.com).
+ *
+ * Cold-start & resilience handling:
+ * - Render Free Web Services sleep after ~15 minutes of inactivity and may take 30-60s to wake.
+ * - Uses a 65s timeout with slow-request notifications (>4s) so the UI shows a calm wake-up state
+ *   instead of treating a sleeping backend as a permanent failure.
  */
 
-const RAW_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+const RAW_BASE = (import.meta.env.VITE_API_BASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '')
+  .replace(/\/api$/i, '');
+
 const API_PREFIX = RAW_BASE ? `${RAW_BASE}/api` : '/api';
+const DEFAULT_TIMEOUT_MS = 65000;
+const SLOW_REQUEST_THRESHOLD_MS = 4000;
+
+export const API_CONFIG = {
+  apiPrefix: API_PREFIX,
+  hasExplicitBaseUrl: Boolean(RAW_BASE),
+  isDev: Boolean(import.meta.env.DEV),
+};
+
+// Lightweight pub/sub so the layout and loading components can indicate Render cold starts
+const listeners = new Set();
+let slowPendingCount = 0;
+let connectionState = {
+  status: 'idle', // 'idle' | 'waking' | 'online' | 'unreachable'
+  isWakingUp: false,
+  lastErrorCode: null,
+};
+
+function emitConnectionState(nextPatch) {
+  connectionState = { ...connectionState, ...nextPatch };
+  listeners.forEach((fn) => {
+    try {
+      fn(connectionState);
+    } catch {
+      // Never allow listener errors to break API calls
+    }
+  });
+}
+
+export function subscribeBackendConnection(listener) {
+  listeners.add(listener);
+  listener(connectionState);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getBackendConnectionState() {
+  return connectionState;
+}
+
+function buildApiError(message, { code, status = null, payload = null, isBackendConnectionError = false, isTimeout = false }) {
+  const err = new Error(message);
+  err.code = code;
+  err.status = status;
+  err.payload = payload;
+  err.isBackendConnectionError = isBackendConnectionError;
+  err.isTimeout = isTimeout;
+  return err;
+}
 
 async function request(path, options = {}) {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers = {}, ...fetchOptions } = options;
   const url = `${API_PREFIX}${path}`;
-  const response = await fetch(url, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
-    ...options,
-  });
+  const controller = new AbortController();
+
+  // Only attach Content-Type when sending a request body to avoid unnecessary CORS preflights on GET requests
+  const requestHeaders = {
+    ...(fetchOptions.body ? { 'Content-Type': 'application/json' } : {}),
+    ...headers,
+  };
+
+  let markedSlow = false;
+  const slowTimer = setTimeout(() => {
+    markedSlow = true;
+    slowPendingCount += 1;
+    emitConnectionState({
+      status: 'waking',
+      isWakingUp: true,
+    });
+  }, SLOW_REQUEST_THRESHOLD_MS);
+
+  const timeoutTimer = setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
+
+  const cleanupSlowMarker = () => {
+    clearTimeout(slowTimer);
+    clearTimeout(timeoutTimer);
+    if (markedSlow) {
+      slowPendingCount = Math.max(0, slowPendingCount - 1);
+      markedSlow = false;
+    }
+  };
+
+  let response;
+  try {
+    response = await fetch(url, {
+      ...fetchOptions,
+      headers: requestHeaders,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    cleanupSlowMarker();
+
+    if (err?.name === 'AbortError') {
+      emitConnectionState({
+        status: slowPendingCount > 0 ? 'waking' : 'unreachable',
+        isWakingUp: slowPendingCount > 0,
+        lastErrorCode: 'TIMEOUT',
+      });
+      throw buildApiError(
+        'The backend server took longer than expected to respond. On Render free hosting, sleeping services can take 30–60 seconds to wake up — please click Retry in a moment.',
+        {
+          code: 'TIMEOUT',
+          isBackendConnectionError: true,
+          isTimeout: true,
+        }
+      );
+    }
+
+    emitConnectionState({
+      status: 'unreachable',
+      isWakingUp: false,
+      lastErrorCode: 'BACKEND_UNREACHABLE',
+    });
+
+    const unreachableMessage = API_CONFIG.isDev
+      ? 'Could not connect to the backend API. Confirm your local FastAPI backend is running and accessible via the Vite proxy.'
+      : 'Could not reach the STOCKWISE AI backend API. The free-tier Render service may still be starting up, temporarily unavailable, or blocked by CORS configuration.';
+
+    throw buildApiError(unreachableMessage, {
+      code: 'BACKEND_UNREACHABLE',
+      isBackendConnectionError: true,
+      isTimeout: false,
+    });
+  }
+
+  cleanupSlowMarker();
 
   const contentType = response.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await response.json() : null;
+  let data = null;
+  if (contentType.includes('application/json')) {
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+  }
 
   if (!response.ok) {
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      emitConnectionState({
+        status: 'waking',
+        isWakingUp: false,
+        lastErrorCode: 'BACKEND_STARTING',
+      });
+      const detail =
+        data?.detail && typeof data.detail === 'string'
+          ? data.detail
+          : `Backend service is temporarily unavailable (HTTP ${response.status}). If hosted on Render free tier, it may be waking from sleep or reconnecting to PostgreSQL — please retry shortly.`;
+      throw buildApiError(detail, {
+        code: 'BACKEND_STARTING',
+        status: response.status,
+        payload: data,
+        isBackendConnectionError: true,
+        isTimeout: false,
+      });
+    }
+
+    emitConnectionState({
+      status: slowPendingCount > 0 ? 'waking' : 'online',
+      isWakingUp: slowPendingCount > 0,
+      lastErrorCode: null,
+    });
+
     const detail =
       data?.detail && typeof data.detail === 'string'
         ? data.detail
         : Array.isArray(data?.detail)
           ? data.detail.map((d) => d.msg || JSON.stringify(d)).join('; ')
           : `Request failed with status ${response.status}`;
-    const err = new Error(detail);
-    err.status = response.status;
-    err.payload = data;
-    throw err;
+
+    throw buildApiError(detail, {
+      code: 'API_ERROR',
+      status: response.status,
+      payload: data,
+      isBackendConnectionError: false,
+      isTimeout: false,
+    });
   }
+
+  emitConnectionState({
+    status: slowPendingCount > 0 ? 'waking' : 'online',
+    isWakingUp: slowPendingCount > 0,
+    lastErrorCode: null,
+  });
 
   return data;
 }

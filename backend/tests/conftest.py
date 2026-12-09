@@ -38,7 +38,7 @@ def db_session():
 def client(db_session, monkeypatch):
     clear_memory_cache()
     clear_news_cache()
-    monkeypatch.setattr("app.main.init_db", lambda: None)
+    monkeypatch.setattr("app.main.init_db", lambda: True)
 
     def _override_get_db():
         try:

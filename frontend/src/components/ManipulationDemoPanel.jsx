@@ -185,7 +185,7 @@ export function ManipulationDemoPanel({ cases = [], onLoadIntoVerifier }) {
               {onLoadIntoVerifier && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
                   <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Run this exact claim through the live verification API and save to SQLite history.
+                    Run this exact claim through the live verification API and save to verification history.
                   </span>
                   <button
                     type="button"

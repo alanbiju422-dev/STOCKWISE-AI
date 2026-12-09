@@ -68,7 +68,7 @@ export function EvidenceVerificationPage() {
       const rows = await api.getEvidenceClaims(filterVal, 50);
       setClaims(Array.isArray(rows) ? rows : []);
     } catch (err) {
-      setClaimsError(err?.message || 'Unable to fetch verification history.');
+      setClaimsError(err);
     } finally {
       setClaimsLoading(false);
     }
@@ -180,7 +180,7 @@ export function EvidenceVerificationPage() {
         </div>
 
         <div className="text-xs text-slate-500 dark:text-slate-400">
-          Original claims and outcomes are preserved verbatim in SQLite.
+          Original claims and outcomes are preserved verbatim in the persistent database.
         </div>
       </div>
 
@@ -355,7 +355,7 @@ export function EvidenceVerificationPage() {
                   </h3>
                   <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
                     STOCKWISE AI evaluates source domain authenticity, scans for manipulation red flags, safely fetches
-                    accessible public text, and preserves every evaluation in SQLite.
+                    accessible public text, and preserves every evaluation in the verification database.
                   </p>
                 </div>
               ) : (
@@ -399,7 +399,7 @@ export function EvidenceVerificationPage() {
                   <div className="rounded-lg border border-slate-200 p-3.5 text-xs leading-relaxed text-slate-700 dark:border-slate-800 dark:text-slate-300">
                     <div className="font-semibold text-slate-900 dark:text-white">Verification Reason</div>
                     <p className="mt-1">{activeResult.verification_explanation}</p>
-                    {activeResult.source_url && (
+                    {activeResult.source_url && /^https?:\/\//i.test(activeResult.source_url) && (
                       <a
                         href={activeResult.source_url}
                         target="_blank"
@@ -527,11 +527,11 @@ export function EvidenceVerificationPage() {
 
             {claimsLoading ? (
               <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                Loading stored claims from SQLite...
+                Loading stored claims from database...
               </div>
             ) : claimsError ? (
               <div className="p-5">
-                <ErrorPanel message={claimsError} onRetry={() => loadClaims(statusFilter)} />
+                <ErrorPanel error={claimsError} onRetry={() => loadClaims(statusFilter)} />
               </div>
             ) : claims.length === 0 ? (
               <div className="p-5">
