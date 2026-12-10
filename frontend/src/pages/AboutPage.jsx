@@ -9,30 +9,24 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 
-const PHASE_1_IMPLEMENTED = [
-  'Professional React + Recharts dashboard with Light/Dark theme and clear application states',
-  'Indian stock market data via yfinance for RELIANCE.NS, HDFCBANK.NS, INFY.NS, and NIFTY 50 (^NSEI)',
-  'Truthful LIVE vs CACHED vs UNAVAILABLE market data status with retrieval timestamps',
-  'Deterministic Stock Research Desk computing S = 0.35F + 0.25N + 0.40M with weight re-normalization',
-  'Basic Financial Risk Analysis (annualized volatility, max drawdown, 14-day RSI, Low/Moderate/High)',
-  'Persistent research history and verification audit trails (PostgreSQL on Render / SQLite locally)',
+const IMPLEMENTED_FEATURES = [
+  '12-view React + Recharts fintech platform with Light/Dark theme, Render cold-start resilience, and print styles',
+  'Indian equity data via yfinance for RELIANCE.NS, HDFCBANK.NS, INFY.NS, and NIFTY 50 (^NSEI) with LIVE/CACHED/UNAVAILABLE status',
+  'Deterministic Stock Research Desk (S = 0.35F + 0.25N + 0.40M) with transparent missing-component weight re-normalization',
+  'Multi-Agent Financial Research Debate (Bull, Bear, Risk, Chief Judge) with explicit GEMINI_ASSISTED vs DETERMINISTIC_FALLBACK badges',
+  'Four-Week NIFTY 50 Outperformance Forecasting Engine (labeled Experimental Model Estimate — Uncalibrated) + Prediction Accountability ledger',
+  'Passage-Level Evidence Verification (claim extraction, TF-IDF cosine + lexical matching, 5-class classification, 100-point rubric)',
+  'Information Firewall & Prompt-Injection Defense (ACCEPT / REQUEST VERIFICATION / QUARANTINE / REJECT) + SHA-256 document integrity ledger',
+  'Live Market Shock Simulator (REAL SHOCK, FAKE SHOCK, POISONED DOCUMENT + custom live test events with Before/After research deltas)',
+  'Educational Paper Portfolio with hypothetical P&L, sector exposure, historical drawdown/volatility, and configurable risk limits',
+  '16-Section AI Research Report Generator (printable + Markdown export), Research Memory comparison, and Daily Market Briefing',
 ];
 
-const PHASE_1_PARTIAL = [
-  'Basic Evidence Verification (claim submission, SSRF/domain checks, lexical overlap; passage-level citations planned)',
-  'Basic Manipulation Detection Lab (rule-based screening & sample cases; quarantined gateway planned)',
-  'Market News Feed (Google News RSS / optional NewsAPI / labeled SAMPLE DATA fallback)',
-  'Optional Gemini read-only explanations (deterministic core runs without AI API keys)',
-];
-
-const FUTURE_ROADMAP = [
-  'Multi-agent Bull, Bear, Fundamental, and Independent Judge debate system',
-  'Probabilistic forecasting with explicit uncertainty and prediction accountability',
-  'Passage-level evidence citations and primary filing contradiction detection',
-  'Advanced manipulation resistance (Security-First Gateway, trusted/quarantined isolation, SHA-256 hashing)',
-  'Market Shock simulator with live event injection, quarantine/reject controls, and reruns',
-  'Paper portfolio and advanced risk management (position, sector, and drawdown limits)',
-  'Advanced downloadable AI research reports, research memory, intelligent alerts, and daily market briefings',
+const REMAINING_ROADMAP = [
+  'Walk-forward statistical probability calibration across multi-year NSE backtests (to graduate forecasts from uncalibrated estimates)',
+  'Neural semantic NLI / cross-encoder verification and automated primary NSE/BSE/SEBI corporate filing PDF ingestion',
+  'Evidence Ablation (automated leave-one-evidence-out sensitivity analysis) and server-side binary PDF rendering',
+  'Expanded NSE Nifty 50 / Nifty 500 equity coverage, real-time streaming alerts, and Alembic production schema migrations',
 ];
 
 export function AboutPage() {
@@ -67,16 +61,17 @@ export function AboutPage() {
           <div className="max-w-3xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300">
               <ShieldCheck className="h-3.5 w-3.5" />
-              PromptWaves 2026 — Hack2Skill · Phase 1 Development Checkpoint
+              PromptWaves 2026 — Signal in the Noise · Phase 2 Comprehensive Build
             </div>
             <h2 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               STOCKWISE AI — Verify the Market. Challenge the Signals.
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-              STOCKWISE AI is an ongoing educational Indian stock market research and evidence-verification platform
-              built around one central principle: <strong>never blindly trust financial claims or market signals without
-              inspecting the underlying evidence</strong>. Phase 1 is an initial development checkpoint for PromptWaves;
-              development will continue in the same GitHub repository throughout subsequent phases.
+              STOCKWISE AI is an evidence-first Indian stock market research, verification, and market-integrity
+              platform developed by a solo developer for PromptWaves 2026. Phase 2 integrates multi-agent adversarial
+              debates, four-week outperformance forecasting, passage-level evidence matching, an Information Firewall
+              with prompt-injection defense and SHA-256 integrity hashing, a live Market Shock Simulator, an educational
+              paper portfolio, structured reports, research memory, and daily market briefings.
             </p>
           </div>
         </div>
@@ -140,50 +135,33 @@ export function AboutPage() {
         </section>
       </div>
 
-      {/* Checkpoint Scope: Implemented, Partially Implemented, and Planned */}
+      {/* Phase 2 Scope vs Remaining Phase 3 Work */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="panel space-y-5 p-5">
-          <div>
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-              <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-              Implemented in Phase 1 Checkpoint
-            </div>
-            <ul className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-300">
-              {PHASE_1_IMPLEMENTED.map((item, idx) => (
-                <li key={idx} className="flex items-start gap-2">
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
+        <section className="panel p-5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+            Implemented Through Phase 2 (Current Build)
           </div>
-
-          <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-              <Activity className="h-4 w-4 text-sky-500" />
-              Partially Implemented (Foundations Built)
-            </div>
-            <ul className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-300">
-              {PHASE_1_PARTIAL.map((item, idx) => (
-                <li key={idx} className="flex items-start gap-2">
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <ul className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-300">
+            {IMPLEMENTED_FEATURES.map((item, idx) => (
+              <li key={idx} className="flex items-start gap-2">
+                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
         </section>
 
         <section className="panel p-5">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
             <Clock className="h-4 w-4 text-amber-500" />
-            Planned for Future Phases (Same Repository)
+            Remaining for Final Phase (100% Target)
           </div>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            Scheduled for subsequent development milestones — not claimed as implemented in Phase 1.
+            Planned enhancements to mature experimental Phase 2 modules into full production-grade systems.
           </p>
           <ul className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-300">
-            {FUTURE_ROADMAP.map((item, idx) => (
+            {REMAINING_ROADMAP.map((item, idx) => (
               <li key={idx} className="flex items-start gap-2">
                 <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
                 <span>{item}</span>

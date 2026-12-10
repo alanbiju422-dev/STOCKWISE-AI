@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "STOCKWISE AI API"
-    app_version: str = "0.1.0-phase1"
+    app_version: str = "0.2.0-phase2"
     app_env: str = "development"
     app_host: str = "127.0.0.1"
     app_port: int = 8000

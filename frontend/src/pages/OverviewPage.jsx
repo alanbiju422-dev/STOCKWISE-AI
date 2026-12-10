@@ -5,11 +5,15 @@ import {
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
+  Briefcase,
   FlaskConical,
   Newspaper,
   RefreshCw,
+  Scale,
   ShieldCheck,
+  Target,
   TrendingUp,
+  Zap,
 } from 'lucide-react';
 import { api } from '../services/api';
 import {
@@ -246,6 +250,54 @@ export function OverviewPage() {
             />
           ))}
         </div>
+      </section>
+
+      {/* Phase 2 Intelligence Modules Quick Launch */}
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          {
+            to: '/debate',
+            icon: Scale,
+            title: 'Multi-Agent Debate',
+            desc: 'Bull, Bear, Risk & Chief Judge synthesis',
+          },
+          {
+            to: '/forecast',
+            icon: Target,
+            title: '4-Week Forecast Centre',
+            desc: 'NIFTY 50 outperformance & accountability',
+          },
+          {
+            to: '/shock',
+            icon: Zap,
+            title: 'Market Shock Lab',
+            desc: 'REAL, FAKE & POISONED live firewall tests',
+          },
+          {
+            to: '/portfolio',
+            icon: Briefcase,
+            title: 'Paper Portfolio',
+            desc: 'Hypothetical P&L & configurable risk limits',
+          },
+        ].map(({ to, icon: Icon, title, desc }) => (
+          <button
+            key={to}
+            type="button"
+            onClick={() => navigate(to)}
+            className="panel flex items-center justify-between gap-3 p-4 text-left transition hover:border-slate-300 dark:hover:border-slate-700"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-accent-600 dark:bg-slate-800 dark:text-emerald-400">
+                <Icon className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">{title}</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">{desc}</div>
+              </div>
+            </div>
+            <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
+          </button>
+        ))}
       </section>
 
       {/* Price Chart + Research Snapshot */}

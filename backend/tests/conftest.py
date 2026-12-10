@@ -22,8 +22,18 @@ def db_session():
     )
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
 
-    # Ensure all ORM tables are registered and created cleanly
-    from app.models import evidence, market_cache, research  # noqa: F401
+    # Ensure all ORM tables (Phase 1 + Phase 2) are registered and created cleanly
+    from app.models import (  # noqa: F401
+        debate,
+        evidence,
+        firewall,
+        forecast,
+        intelligence,
+        market_cache,
+        portfolio,
+        research,
+        shock,
+    )
 
     Base.metadata.create_all(bind=engine)
     session = TestingSessionLocal()

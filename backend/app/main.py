@@ -11,7 +11,19 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.database import DATABASE_ENGINE, init_db
-from app.routes import evidence, health, news, research, stocks
+from app.routes import (
+    debate,
+    evidence,
+    firewall,
+    forecast,
+    health,
+    intelligence,
+    news,
+    portfolio,
+    research,
+    shock,
+    stocks,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -46,8 +58,10 @@ app = FastAPI(
     version=settings.app_version,
     description=(
         "STOCKWISE AI — Verify the Market. Challenge the Signals. "
-        "Phase 1 checkpoint backend for Indian stock market research, basic risk analytics, "
-        "evidence verification, and rule-based manipulation detection demonstrations."
+        "Phase 2 backend for Indian equity research, multi-agent Bull/Bear/Risk/Judge debate, "
+        "four-week NIFTY 50 outperformance forecasting, passage-level evidence verification, "
+        "information firewall & prompt-injection defense, live Market Shock simulator, "
+        "educational paper portfolio risk management, research memory, reports, and daily briefings."
     ),
     lifespan=lifespan,
 )
@@ -55,7 +69,7 @@ app = FastAPI(
 cors_kwargs = {
     "allow_origins": settings.cors_origin_list,
     "allow_credentials": True,
-    "allow_methods": ["GET", "POST", "OPTIONS"],
+    "allow_methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     "allow_headers": ["*"],
 }
 if settings.effective_cors_origin_regex:
@@ -89,6 +103,12 @@ app.include_router(stocks.router, prefix="/api")
 app.include_router(research.router, prefix="/api")
 app.include_router(evidence.router, prefix="/api")
 app.include_router(news.router, prefix="/api")
+app.include_router(debate.router, prefix="/api")
+app.include_router(forecast.router, prefix="/api")
+app.include_router(firewall.router, prefix="/api")
+app.include_router(shock.router, prefix="/api")
+app.include_router(portfolio.router, prefix="/api")
+app.include_router(intelligence.router, prefix="/api")
 
 
 @app.get("/", tags=["Root"])
@@ -96,7 +116,7 @@ def read_root() -> Dict[str, str]:
     return {
         "name": "STOCKWISE AI",
         "tagline": "Verify the Market. Challenge the Signals.",
-        "phase": "Phase 1 Checkpoint (Initial Functional Implementation)",
+        "phase": "Phase 2 (Multi-Agent Research, Forecasting, Firewall, Market Shock & Portfolio)",
         "database_engine": DATABASE_ENGINE,
         "docs": "/docs",
         "health": "/api/health",

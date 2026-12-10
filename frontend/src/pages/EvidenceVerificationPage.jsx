@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   AlertOctagon,
+  BookOpenCheck,
   CheckCircle2,
   ExternalLink,
   FlaskConical,
@@ -9,6 +10,7 @@ import {
   Link2,
   Loader2,
   Send,
+  Shield,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
@@ -16,6 +18,8 @@ import { api } from '../services/api';
 import { SUPPORTED_STOCK_LIST, formatTimestamp } from '../utils/formatters';
 import { StatusBadge } from '../components/StatusBadge';
 import { ManipulationDemoPanel } from '../components/ManipulationDemoPanel';
+import { PassageEvidencePanel } from '../components/PassageEvidencePanel';
+import { FirewallAndIntegrityPanel } from '../components/FirewallAndIntegrityPanel';
 import { EmptyPanel, ErrorPanel, LoadingPanel } from '../components/StateFeedback';
 
 const STATUS_FILTERS = [
@@ -28,7 +32,7 @@ const STATUS_FILTERS = [
 
 export function EvidenceVerificationPage() {
   const location = useLocation();
-  const [activeTab, setActiveTab] = useState('verify'); // 'verify' | 'manipulation'
+  const [activeTab, setActiveTab] = useState('passages'); // 'passages' | 'firewall' | 'verify' | 'manipulation'
 
   // Submission form state
   const [claimText, setClaimText] = useState('');
@@ -152,39 +156,67 @@ export function EvidenceVerificationPage() {
     <div className="space-y-6">
       {/* Top Workspace Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+        <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+          <button
+            type="button"
+            onClick={() => setActiveTab('passages')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              activeTab === 'passages'
+                ? 'bg-slate-900 text-white shadow-sm dark:bg-emerald-600 dark:text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+            }`}
+          >
+            <BookOpenCheck className="h-4 w-4" />
+            Passage Evidence Engine
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('firewall')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              activeTab === 'firewall'
+                ? 'bg-slate-900 text-white shadow-sm dark:bg-emerald-600 dark:text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+            }`}
+          >
+            <Shield className="h-4 w-4" />
+            Information Firewall & SHA-256
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab('verify')}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
               activeTab === 'verify'
                 ? 'bg-slate-900 text-white shadow-sm dark:bg-emerald-600 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
             }`}
           >
             <ShieldCheck className="h-4 w-4" />
-            Evidence Verifier & History
+            Classic Claim Verifier
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('manipulation')}
-            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
               activeTab === 'manipulation'
                 ? 'bg-slate-900 text-white shadow-sm dark:bg-emerald-600 dark:text-white'
                 : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
             }`}
           >
             <FlaskConical className="h-4 w-4" />
-            Manipulation Detection Lab ({demoCases.length})
+            Manipulation Lab ({demoCases.length})
           </button>
         </div>
 
         <div className="text-xs text-slate-500 dark:text-slate-400">
-          Original claims and outcomes are preserved verbatim in the persistent database.
+          Original claims and firewall decisions are preserved verbatim in the persistent database.
         </div>
       </div>
 
-      {activeTab === 'manipulation' ? (
+      {activeTab === 'passages' ? (
+        <PassageEvidencePanel />
+      ) : activeTab === 'firewall' ? (
+        <FirewallAndIntegrityPanel />
+      ) : activeTab === 'manipulation' ? (
         demosLoading ? (
           <LoadingPanel message="Loading rule-based manipulation detection cases..." />
         ) : (

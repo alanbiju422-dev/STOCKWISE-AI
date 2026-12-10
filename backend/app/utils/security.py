@@ -38,11 +38,24 @@ def _matches_domain_set(host: str, domain_set: set) -> bool:
     return False
 
 
+_NAT64_WELL_KNOWN_PREFIX = ipaddress.IPv6Network("64:ff9b::/96")
+
+
 def _is_ip_private_or_restricted(ip_str: str) -> bool:
     try:
         ip_obj = ipaddress.ip_address(ip_str)
     except ValueError:
         return True
+
+    # Unwrap IPv4-mapped IPv6 (::ffff:a.b.c.d) and RFC 6052 NAT64 (64:ff9b::a.b.c.d)
+    # so ISP NAT64 translations of public sites are allowed while NAT64/mapped loopback or
+    # cloud metadata addresses (e.g. 64:ff9b::7f00:1 or 64:ff9b::a9fe:a9fe) are strictly blocked.
+    if isinstance(ip_obj, ipaddress.IPv6Address):
+        if ip_obj.ipv4_mapped is not None:
+            ip_obj = ip_obj.ipv4_mapped
+        elif ip_obj in _NAT64_WELL_KNOWN_PREFIX:
+            ip_obj = ipaddress.IPv4Address(int(ip_obj) & 0xFFFFFFFF)
+
     return (
         ip_obj.is_private
         or ip_obj.is_loopback

@@ -1,0 +1,56 @@
+"""REST endpoints for the Live Market Shock Simulator (Feature 5)."""
+
+from typing import List
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.schemas.firewall import (
+    MarketShockEventResponse,
+    MarketShockRunRequest,
+    MarketShockScenarioInfo,
+)
+from app.services.market_shock_simulator import (
+    list_predefined_scenarios,
+    list_shock_events,
+    run_market_shock_simulation,
+)
+
+router = APIRouter(prefix="/shock", tags=["Live Market Shock Simulator"])
+
+
+@router.get("/scenarios", response_model=List[MarketShockScenarioInfo])
+def get_shock_scenarios() -> List[MarketShockScenarioInfo]:
+    """Return predefined REAL_SHOCK, FAKE_SHOCK, and POISONED_DOCUMENT demonstration scenarios."""
+    return [MarketShockScenarioInfo(**s) for s in list_predefined_scenarios()]
+
+
+@router.post("/simulate", response_model=MarketShockEventResponse, status_code=201)
+def simulate_market_shock(
+    body: MarketShockRunRequest,
+    db: Session = Depends(get_db),
+) -> MarketShockEventResponse:
+    """Execute a live backend Market Shock simulation (predefined scenario or custom test event)."""
+    try:
+        res = run_market_shock_simulation(
+            db=db,
+            scenario_key=body.scenario_key,
+            shock_category=body.shock_category,
+            title=body.title,
+            event_text=body.event_text,
+            source_url=body.source_url,
+            affected_symbols=body.affected_symbols,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return MarketShockEventResponse(**res)
+
+
+@router.get("/history", response_model=List[MarketShockEventResponse])
+def get_shock_history(
+    limit: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> List[MarketShockEventResponse]:
+    """List persisted Market Shock simulation history."""
+    return [MarketShockEventResponse(**item) for item in list_shock_events(db=db, limit=limit)]

@@ -273,4 +273,148 @@ export const api = {
     if (symbol) params.set('symbol', symbol);
     return request(`/news?${params.toString()}`);
   },
+
+  // --- Phase 2: Multi-Agent Research Debate ---
+  runDebate: (symbol, refresh = false) =>
+    request(`/debate/${encodeURIComponent(symbol)}`, {
+      method: 'POST',
+      body: JSON.stringify({ refresh }),
+    }),
+
+  getDebateSessions: (symbol = '', limit = 20) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (symbol) params.set('symbol', symbol);
+    return request(`/debate/sessions?${params.toString()}`);
+  },
+
+  getDebateSessionDetail: (sessionId) => request(`/debate/sessions/${sessionId}`),
+
+  // --- Phase 2: Four-Week Forecasting & Accountability ---
+  generateForecast: (symbol, refresh = false) =>
+    request(`/forecast/${encodeURIComponent(symbol)}?refresh=${refresh ? 'true' : 'false'}`, {
+      method: 'POST',
+    }),
+
+  getForecastAccountability: (symbol = '', limit = 30) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (symbol) params.set('symbol', symbol);
+    return request(`/forecast/accountability?${params.toString()}`);
+  },
+
+  evaluateDueForecasts: () =>
+    request('/forecast/evaluate-due', {
+      method: 'POST',
+    }),
+
+  // --- Phase 2: Advanced Passage Evidence & Information Firewall ---
+  verifyPassages: ({ submitted_text, source_url, reference_passage, related_symbol }) =>
+    request('/firewall/verify-passages', {
+      method: 'POST',
+      body: JSON.stringify({
+        submitted_text,
+        source_url: source_url || null,
+        reference_passage: reference_passage || null,
+        related_symbol: related_symbol || null,
+      }),
+    }),
+
+  getVerificationSessions: (limit = 30) =>
+    request(`/firewall/verification-sessions?limit=${limit}`),
+
+  inspectFirewall: ({ title, content, source_url, related_symbol, source_channel = 'USER_SUBMISSION' }) =>
+    request('/firewall/inspect', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: title || null,
+        content,
+        source_url: source_url || null,
+        related_symbol: related_symbol || null,
+        source_channel,
+      }),
+    }),
+
+  inspectDocument: ({ filename, content, content_type = 'text/plain', source_url, related_symbol }) =>
+    request('/firewall/inspect-document', {
+      method: 'POST',
+      body: JSON.stringify({
+        filename,
+        content,
+        content_type,
+        source_url: source_url || null,
+        related_symbol: related_symbol || null,
+      }),
+    }),
+
+  getFirewallDecisions: (action = '', limit = 40) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (action) params.set('action', action);
+    return request(`/firewall/decisions?${params.toString()}`);
+  },
+
+  getDocumentIntegrityRecords: (limit = 30) =>
+    request(`/firewall/documents?limit=${limit}`),
+
+  // --- Phase 2: Live Market Shock Simulator ---
+  getShockScenarios: () => request('/shock/scenarios'),
+
+  simulateMarketShock: (payload) =>
+    request('/shock/simulate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getShockHistory: (limit = 25) => request(`/shock/history?limit=${limit}`),
+
+  // --- Phase 2: Educational Paper Portfolio ---
+  getPortfolios: () => request('/portfolio'),
+
+  createPortfolio: (payload) =>
+    request('/portfolio', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getPortfolioDetail: (portfolioId) => request(`/portfolio/${portfolioId}`),
+
+  updatePortfolioLimits: (portfolioId, payload) =>
+    request(`/portfolio/${portfolioId}/limits`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  addPortfolioHolding: (portfolioId, payload) =>
+    request(`/portfolio/${portfolioId}/holdings`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  removePortfolioHolding: (portfolioId, holdingId) =>
+    request(`/portfolio/${portfolioId}/holdings/${holdingId}`, {
+      method: 'DELETE',
+    }),
+
+  // --- Phase 2: Reports, Research Memory & Daily Briefing ---
+  generateReport: (symbol, refresh = false) =>
+    request(`/reports/${encodeURIComponent(symbol)}?refresh=${refresh ? 'true' : 'false'}`, {
+      method: 'POST',
+    }),
+
+  getReports: (symbol = '', limit = 20) => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (symbol) params.set('symbol', symbol);
+    return request(`/reports?${params.toString()}`);
+  },
+
+  getReportDetail: (reportId) => request(`/reports/detail/${reportId}`),
+
+  getResearchMemory: (symbol) => request(`/memory/${encodeURIComponent(symbol)}`),
+
+  generateDailyBriefing: (refresh = false) =>
+    request(`/briefing/generate?refresh=${refresh ? 'true' : 'false'}`, {
+      method: 'POST',
+    }),
+
+  getLatestBriefing: () => request('/briefing/latest'),
+
+  getBriefingHistory: (limit = 10) => request(`/briefing/history?limit=${limit}`),
 };

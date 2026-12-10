@@ -130,7 +130,17 @@ def init_db(max_attempts: int = 5, retry_delay_seconds: float = 2.0) -> bool:
     existing PostgreSQL and SQLite data.
     """
     global _last_db_init_error
-    from app.models import evidence, market_cache, research  # noqa: F401
+    from app.models import (  # noqa: F401
+        debate,
+        evidence,
+        firewall,
+        forecast,
+        intelligence,
+        market_cache,
+        portfolio,
+        research,
+        shock,
+    )
 
     attempts = max(1, max_attempts)
     for attempt in range(1, attempts + 1):

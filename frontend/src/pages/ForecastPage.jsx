@@ -1,0 +1,442 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  AlertTriangle,
+  Award,
+  CheckCircle2,
+  FlaskConical,
+  Loader2,
+  RefreshCw,
+  Target,
+} from 'lucide-react';
+import { api } from '../services/api';
+import {
+  SUPPORTED_STOCK_LIST,
+  formatINR,
+  formatNumber,
+  formatShortDate,
+  formatSignedPercent,
+  formatTimestamp,
+} from '../utils/formatters';
+import { StatusBadge } from '../components/StatusBadge';
+import { EmptyPanel, ErrorPanel, LoadingPanel } from '../components/StateFeedback';
+
+export function ForecastPage() {
+  const [symbol, setSymbol] = useState('RELIANCE.NS');
+  const [activeForecast, setActiveForecast] = useState(null);
+  const [accountability, setAccountability] = useState(null);
+  const [generating, setGenerating] = useState(false);
+  const [evaluating, setEvaluating] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [evalMessage, setEvalMessage] = useState(null);
+
+  const loadAccountability = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const acc = await api.getForecastAccountability('', 30);
+      setAccountability(acc);
+      if (acc?.forecasts?.length > 0) {
+        setActiveForecast((prev) => prev || acc.forecasts[0]);
+      }
+    } catch (err) {
+      setError(err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAccountability();
+  }, [loadAccountability]);
+
+  const handleGenerate = async () => {
+    setGenerating(true);
+    setError(null);
+    setEvalMessage(null);
+    try {
+      const fc = await api.generateForecast(symbol, false);
+      setActiveForecast(fc);
+      const acc = await api.getForecastAccountability('', 30);
+      setAccountability(acc);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleEvaluateDue = async () => {
+    setEvaluating(true);
+    setError(null);
+    setEvalMessage(null);
+    try {
+      const res = await api.evaluateDueForecasts();
+      setAccountability(res.summary);
+      setEvalMessage(
+        res.newly_evaluated > 0
+          ? `Evaluated ${res.newly_evaluated} elapsed forecast(s) against actual market returns.`
+          : 'No pending forecasts have reached their 28-day evaluation date yet.'
+      );
+    } catch (err) {
+      setError(err);
+    } finally {
+      setEvaluating(false);
+    }
+  };
+
+  const featureRows = activeForecast?.feature_snapshot?.feature_scores
+    ? Object.entries(activeForecast.feature_snapshot.feature_scores).map(([key, val]) => ({
+        name: key.replace(/_/g, ' '),
+        score: val !== null && val !== undefined ? val : 0,
+        available: val !== null && val !== undefined,
+      }))
+    : [];
+
+  return (
+    <div className="space-y-6">
+      {/* Generation Bar */}
+      <section className="panel p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Four-Week NIFTY 50 Outperformance Forecast Engine
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Transparent deterministic model estimating probability of outperforming ^NSEI over 28 calendar days.
+              Stored automatically for future accountability evaluation.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {SUPPORTED_STOCK_LIST.map((s) => (
+              <button
+                key={s.symbol}
+                type="button"
+                onClick={() => setSymbol(s.symbol)}
+                className={`rounded-lg border px-3 py-2 font-mono text-xs font-semibold transition ${
+                  symbol === s.symbol
+                    ? 'border-slate-900 bg-slate-900 text-white dark:border-emerald-500/60 dark:bg-emerald-600/20 dark:text-emerald-200'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                }`}
+              >
+                {s.symbol}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={handleGenerate}
+              disabled={generating}
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+            >
+              {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Target className="h-4 w-4" />}
+              {generating ? 'Computing Forecast...' : `Generate Forecast (${symbol})`}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {error && <ErrorPanel title="Forecast Centre error" error={error} onRetry={loadAccountability} />}
+
+      {loading && !accountability && <LoadingPanel message="Loading forecast ledger and accountability metrics..." />}
+
+      {/* Active Forecast Detail */}
+      {activeForecast && (
+        <section className="panel">
+          <div className="panel-header">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                  {activeForecast.company_name} ({activeForecast.stock_symbol}) vs {activeForecast.benchmark_symbol}
+                </h2>
+                <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                  <FlaskConical className="h-3 w-3" />
+                  {activeForecast.estimate_label}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Horizon: {activeForecast.horizon_label} · Generated {formatTimestamp(activeForecast.generated_at)} ·
+                Evaluation due {formatShortDate(activeForecast.evaluation_due_at)}
+              </p>
+            </div>
+            <StatusBadge status={activeForecast.directional_outlook} size="md" />
+          </div>
+
+          <div className="space-y-6 p-5">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              {/* Probability Readout */}
+              <div className="flex flex-col justify-between rounded-xl border border-slate-200/80 bg-slate-50/70 p-5 dark:border-slate-800 dark:bg-slate-950/60 lg:col-span-5">
+                <div>
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Estimated Probability of Outperforming NIFTY 50
+                  </div>
+                  <div className="mt-2 flex items-baseline gap-3">
+                    <span className="metric-value text-4xl font-bold text-slate-900 dark:text-white">
+                      {activeForecast.outperform_probability !== null && activeForecast.outperform_probability !== undefined
+                        ? `${(activeForecast.outperform_probability * 100).toFixed(1)}%`
+                        : 'N/A'}
+                    </span>
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Confidence: {activeForecast.confidence_level}
+                    </span>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-lg border border-slate-200/70 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+                      <div className="text-slate-400">Baseline Stock</div>
+                      <div className="metric-value mt-0.5 font-semibold text-slate-900 dark:text-white">
+                        {formatINR(activeForecast.baseline_stock_price)}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-slate-200/70 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+                      <div className="text-slate-400">Baseline NIFTY 50</div>
+                      <div className="metric-value mt-0.5 font-semibold text-slate-900 dark:text-white">
+                        {formatNumber(activeForecast.baseline_benchmark_price)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <p className="mt-4 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  {activeForecast.methodology_explanation}
+                </p>
+              </div>
+
+              {/* Feature Contributions Chart */}
+              <div className="rounded-xl border border-slate-200/80 bg-white p-4 dark:border-slate-800 dark:bg-slate-900/50 lg:col-span-7">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Model Feature Signals (Normalized [-1, +1])
+                </h3>
+                <div className="h-56 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={featureRows} layout="vertical" margin={{ top: 4, right: 18, left: 20, bottom: 4 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#94A3B8" opacity={0.18} horizontal={false} />
+                      <XAxis type="number" domain={[-1, 1]} tick={{ fontSize: 11, fill: '#64748B' }} />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        width={130}
+                        tick={{ fontSize: 11, fill: '#64748B' }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        formatter={(val, _name, item) =>
+                          item?.payload?.available ? [`${Number(val) >= 0 ? '+' : ''}${Number(val).toFixed(3)}`, 'Signal'] : ['Unavailable (shrunk to neutral)', 'Signal']
+                        }
+                        contentStyle={{
+                          borderRadius: '0.5rem',
+                          borderColor: '#334155',
+                          backgroundColor: '#0F172A',
+                          color: '#F8FAFC',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <ReferenceLine x={0} stroke="#64748B" />
+                      <Bar dataKey="score" radius={[4, 4, 4, 4]} barSize={16}>
+                        {featureRows.map((entry) => (
+                          <Cell
+                            key={entry.name}
+                            fill={!entry.available ? '#475569' : entry.score >= 0 ? '#10B981' : '#F43F5E'}
+                            fillOpacity={entry.available ? 0.9 : 0.25}
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            </div>
+
+            {/* Factors & Warnings */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <div className="rounded-lg border border-emerald-200/70 bg-emerald-50/30 p-3.5 text-xs dark:border-emerald-900/50 dark:bg-emerald-950/20">
+                <div className="flex items-center gap-1.5 font-semibold text-emerald-900 dark:text-emerald-300">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Supporting Factors
+                </div>
+                <ul className="mt-2 space-y-1 text-emerald-950/85 dark:text-emerald-200/85">
+                  {(activeForecast.supporting_factors || []).length ? (
+                    activeForecast.supporting_factors.map((f, i) => <li key={i}>• {f}</li>)
+                  ) : (
+                    <li>• No strong positive quantitative catalysts observed.</li>
+                  )}
+                </ul>
+              </div>
+
+              <div className="rounded-lg border border-rose-200/70 bg-rose-50/30 p-3.5 text-xs dark:border-rose-900/50 dark:bg-rose-950/20">
+                <div className="flex items-center gap-1.5 font-semibold text-rose-900 dark:text-rose-300">
+                  <AlertTriangle className="h-4 w-4" />
+                  Negative Factors
+                </div>
+                <ul className="mt-2 space-y-1 text-rose-950/85 dark:text-rose-200/85">
+                  {(activeForecast.negative_factors || []).length ? (
+                    activeForecast.negative_factors.map((f, i) => <li key={i}>• {f}</li>)
+                  ) : (
+                    <li>• No severe quantitative headwinds flagged.</li>
+                  )}
+                </ul>
+              </div>
+
+              <div className="rounded-lg border border-amber-200/70 bg-amber-50/30 p-3.5 text-xs dark:border-amber-900/50 dark:bg-amber-950/20">
+                <div className="font-semibold text-amber-900 dark:text-amber-300">
+                  Risk Warnings & Data Limitations
+                </div>
+                <ul className="mt-2 space-y-1 text-amber-950/85 dark:text-amber-200/85">
+                  {[...(activeForecast.risk_warnings || []), ...(activeForecast.data_limitations || [])]
+                    .slice(0, 5)
+                    .map((w, i) => (
+                      <li key={i}>• {w}</li>
+                    ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Feature 10: AI Prediction Accountability */}
+      {accountability && (
+        <section className="panel">
+          <div className="panel-header">
+            <div className="flex items-center gap-2">
+              <Award className="h-4 w-4 text-accent-600 dark:text-emerald-400" />
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  AI Prediction Accountability Ledger
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Compares stored forecasts against actual stock & NIFTY 50 returns after the 4-week horizon elapses
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleEvaluateDue}
+              disabled={evaluating}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${evaluating ? 'animate-spin' : ''}`} />
+              {evaluating ? 'Evaluating...' : 'Evaluate Due Forecasts'}
+            </button>
+          </div>
+
+          <div className="space-y-4 p-5">
+            {evalMessage && (
+              <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200">
+                {evalMessage}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+              <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Stored Forecasts</div>
+                <div className="metric-value mt-1 text-xl font-bold">{accountability.total_forecasts}</div>
+              </div>
+              <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Pending (In Horizon)</div>
+                <div className="metric-value mt-1 text-xl font-bold text-amber-600 dark:text-amber-400">
+                  {accountability.pending_count}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Evaluated</div>
+                <div className="metric-value mt-1 text-xl font-bold text-emerald-600 dark:text-emerald-400">
+                  {accountability.evaluated_count}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Directional Accuracy</div>
+                <div className="metric-value mt-1 text-xl font-bold">
+                  {accountability.metrics_available && accountability.directional_accuracy_pct !== null
+                    ? `${accountability.directional_accuracy_pct}%`
+                    : 'Withheld'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">Mean Brier Score</div>
+                <div className="metric-value mt-1 text-xl font-bold">
+                  {accountability.metrics_available && accountability.mean_brier_score !== null
+                    ? accountability.mean_brier_score.toFixed(4)
+                    : 'Withheld'}
+                </div>
+              </div>
+            </div>
+
+            <p className="rounded-lg border border-slate-200/80 bg-slate-50 p-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+              {accountability.calibration_note}
+            </p>
+
+            {accountability.forecasts.length === 0 ? (
+              <EmptyPanel
+                title="No forecasts stored yet"
+                description="Generate your first 4-week outperformance forecast above to begin building an auditable accountability trail."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">Stock</th>
+                      <th className="px-4 py-3">Est. P(Outperform)</th>
+                      <th className="px-4 py-3">Outlook</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Evaluation Due</th>
+                      <th className="px-4 py-3">Outcome / Excess Return</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {accountability.forecasts.map((fc) => (
+                      <tr
+                        key={fc.id}
+                        onClick={() => setActiveForecast(fc)}
+                        className={`cursor-pointer transition ${
+                          activeForecast?.id === fc.id
+                            ? 'bg-emerald-50/40 dark:bg-emerald-950/20'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'
+                        }`}
+                      >
+                        <td className="whitespace-nowrap px-4 py-3 font-mono font-semibold text-accent-600 dark:text-emerald-400">
+                          {fc.stock_symbol}
+                        </td>
+                        <td className="metric-value whitespace-nowrap px-4 py-3 font-semibold">
+                          {fc.outperform_probability !== null
+                            ? `${(fc.outperform_probability * 100).toFixed(1)}%`
+                            : 'N/A'}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <StatusBadge status={fc.directional_outlook} />
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <StatusBadge status={fc.evaluation.status} />
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-slate-500">
+                          {formatShortDate(fc.evaluation_due_at)}
+                        </td>
+                        <td className="max-w-xs px-4 py-3 text-[11px] text-slate-600 dark:text-slate-400">
+                          {fc.evaluation.excess_return_pct !== null && fc.evaluation.excess_return_pct !== undefined
+                            ? `${formatSignedPercent(fc.evaluation.excess_return_pct)} excess (Brier ${fc.evaluation.brier_score})`
+                            : fc.evaluation.outcome_summary}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

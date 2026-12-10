@@ -3,27 +3,61 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
+  Briefcase,
   Clock,
+  FileText,
+  GitCompare,
   Info,
   LayoutDashboard,
   Menu,
   Moon,
   Newspaper,
   RefreshCw,
+  Scale,
   Search,
   ShieldCheck,
   Sun,
+  Sunrise,
+  Target,
   X,
+  Zap,
 } from 'lucide-react';
 import { api, subscribeBackendConnection } from '../services/api';
 import { SUPPORTED_STOCK_LIST } from '../utils/formatters';
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/research', label: 'Research Desk', icon: BarChart3 },
-  { to: '/news', label: 'Market News', icon: Newspaper },
-  { to: '/verify', label: 'Verify Evidence', icon: ShieldCheck },
-  { to: '/about', label: 'About', icon: Info },
+const NAV_GROUPS = [
+  {
+    heading: 'Markets & Research',
+    items: [
+      { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
+      { to: '/briefing', label: 'Daily Briefing', icon: Sunrise },
+      { to: '/research', label: 'Research Desk', icon: BarChart3 },
+      { to: '/debate', label: 'Multi-Agent Debate', icon: Scale },
+    ],
+  },
+  {
+    heading: 'Forecast & Risk',
+    items: [
+      { to: '/forecast', label: 'Forecast Centre', icon: Target },
+      { to: '/portfolio', label: 'Paper Portfolio', icon: Briefcase },
+    ],
+  },
+  {
+    heading: 'Trust & Security',
+    items: [
+      { to: '/news', label: 'Market News', icon: Newspaper },
+      { to: '/verify', label: 'Verify & Firewall', icon: ShieldCheck },
+      { to: '/shock', label: 'Market Shock Lab', icon: Zap },
+    ],
+  },
+  {
+    heading: 'Memory & Reports',
+    items: [
+      { to: '/memory', label: 'Research Memory', icon: GitCompare },
+      { to: '/reports', label: 'AI Reports', icon: FileText },
+      { to: '/about', label: 'About', icon: Info },
+    ],
+  },
 ];
 
 const PAGE_META = {
@@ -31,21 +65,49 @@ const PAGE_META = {
     title: 'Market & Verification Overview',
     subtitle: 'NSE large-cap research snapshot, live/cached quotes, and recent verification activity',
   },
+  '/briefing': {
+    title: 'Daily AI Market Briefing',
+    subtitle: 'Source-attributed NIFTY 50, NSE movements, verified developments, and suspicious rumours',
+  },
   '/research': {
     title: 'Stock Research Desk',
     subtitle: 'Deterministic multi-factor scoring (S = 0.35F + 0.25N + 0.40M) & historical risk indicators',
+  },
+  '/debate': {
+    title: 'Multi-Agent Research Debate',
+    subtitle: 'Bull, Bear, Risk, and Chief Judge structured analysis grounded in verified evidence',
+  },
+  '/forecast': {
+    title: 'Forecast Centre & Accountability',
+    subtitle: 'Four-week NIFTY 50 outperformance estimates and post-horizon evaluation ledger',
+  },
+  '/portfolio': {
+    title: 'Educational Paper Portfolio',
+    subtitle: 'Hypothetical NSE holdings, valuation, exposure breakdown, and configurable risk limits',
   },
   '/news': {
     title: 'Market News & Research Feed',
     subtitle: 'Source-classified headlines linked to NSE stocks with direct claim verification',
   },
   '/verify': {
-    title: 'Evidence Verification & Manipulation Lab',
-    subtitle: 'Submit claims for deterministic verification and inspect manipulation screening cases',
+    title: 'Evidence Verification & Information Firewall',
+    subtitle: 'Passage-level claim matching, prompt-injection defense, SHA-256 integrity, and manipulation lab',
+  },
+  '/shock': {
+    title: 'Live Market Shock Simulator',
+    subtitle: 'Test REAL SHOCK, FAKE SHOCK, and POISONED DOCUMENT scenarios against the firewall',
+  },
+  '/memory': {
+    title: 'AI Research Memory & Comparison',
+    subtitle: 'Timestamped longitudinal audit comparing previous vs. current conclusions and scores',
+  },
+  '/reports': {
+    title: 'Structured Research Reports',
+    subtitle: '16-section research dossiers synthesized from debate, forecast, score, risk, and evidence',
   },
   '/about': {
     title: 'About STOCKWISE AI',
-    subtitle: 'Architecture, scoring transparency, security principles, and Phase 2 roadmap',
+    subtitle: 'Phase 2 architecture, scoring transparency, security firewall, and honest scope status',
   },
 };
 
@@ -80,7 +142,6 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
     checkHealth();
   }, [checkHealth]);
 
-  // Re-sync sidebar health status automatically if another page call succeeds after a cold start
   useEffect(() => {
     if (conn.status === 'online' && health && health.status !== 'ok' && health.status !== 'degraded' && !checkingHealth) {
       checkHealth();
@@ -126,7 +187,6 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
 
   return (
     <div className="min-h-screen bg-canvas-light text-slate-900 dark:bg-canvas-dark dark:text-slate-100">
-      {/* Mobile overlay */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-sm lg:hidden"
@@ -141,7 +201,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
         }`}
       >
         {/* Brand */}
-        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
           <button
             type="button"
             onClick={() => navigate('/')}
@@ -155,7 +215,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
                 STOCKWISE <span className="text-accent-600 dark:text-emerald-400">AI</span>
               </div>
               <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Phase 1 Checkpoint · NSE
+                Phase 2 · NSE Intelligence
               </div>
             </div>
           </button>
@@ -170,36 +230,45 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
         </div>
 
         {/* Tagline strip */}
-        <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-2.5 dark:border-slate-800/70 dark:bg-slate-900/50">
+        <div className="shrink-0 border-b border-slate-100 bg-slate-50/70 px-5 py-2 dark:border-slate-800/70 dark:bg-slate-900/50">
           <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
             Verify the Market. Challenge the Signals.
           </p>
         </div>
 
-        {/* Navigation links */}
-        <nav className="flex-1 space-y-1 px-3 py-4" aria-label="Main navigation">
-          {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              onClick={() => setSidebarOpen(false)}
-              className={({ isActive }) =>
-                `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
-                  isActive
-                    ? 'bg-slate-900 text-white shadow-sm dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-1 dark:ring-emerald-500/30'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-slate-100'
-                }`
-              }
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{label}</span>
-            </NavLink>
+        {/* Grouped scrollable navigation */}
+        <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-3" aria-label="Main navigation">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.heading}>
+              <div className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {group.heading}
+              </div>
+              <div className="space-y-0.5">
+                {group.items.map(({ to, label, icon: Icon, end }) => (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    end={end}
+                    onClick={() => setSidebarOpen(false)}
+                    className={({ isActive }) =>
+                      `flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition ${
+                        isActive
+                          ? 'bg-slate-900 text-white shadow-sm dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-1 dark:ring-emerald-500/30'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-slate-100'
+                      }`
+                    }
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{label}</span>
+                  </NavLink>
+                ))}
+              </div>
+            </div>
           ))}
         </nav>
 
-        {/* Sidebar footer: API status & educational scope */}
-        <div className="space-y-3 border-t border-slate-200 p-4 dark:border-slate-800">
+        {/* Sidebar footer */}
+        <div className="shrink-0 space-y-2.5 border-t border-slate-200 p-3.5 dark:border-slate-800">
           <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
             <span className="flex items-center gap-2 text-slate-600 dark:text-slate-400">
               <Activity className="h-3.5 w-3.5" />
@@ -223,15 +292,14 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
               )}
             </div>
           </div>
-          <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-            Educational research platform only. No real-money trading, brokerage links, or investment advice.
+          <p className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+            Educational research & paper-trading only. Not investment advice.
           </p>
         </div>
       </aside>
 
       {/* Main Content Wrapper */}
       <div className="flex min-h-screen flex-col lg:pl-64">
-        {/* Top Header */}
         <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/90 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/90">
           <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-3">
@@ -253,7 +321,6 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
               </div>
             </div>
 
-            {/* Right controls: Quick stock jump + theme toggle */}
             <div className="flex items-center gap-2.5">
               <div className="relative hidden sm:block">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -284,9 +351,8 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
           </div>
         </header>
 
-        {/* Cold-start notice banner shown only when backend requests take >4 seconds */}
         {conn.isWakingUp && (
-          <div className="border-b border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200 sm:px-6 lg:px-8">
+          <div className="no-print border-b border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200 sm:px-6 lg:px-8">
             <div className="mx-auto flex max-w-7xl items-center gap-2">
               <Clock className="h-4 w-4 shrink-0 animate-pulse text-amber-600 dark:text-amber-400" />
               <span>
@@ -297,7 +363,6 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
           </div>
         )}
 
-        {/* Page Main */}
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {children}
         </main>
