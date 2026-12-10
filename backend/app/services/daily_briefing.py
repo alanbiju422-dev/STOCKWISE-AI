@@ -23,13 +23,7 @@ from app.services.news_service import get_market_news
 from app.services.research_engine import run_stock_research
 from app.services.risk_engine import calculate_risk_analysis
 from app.utils.constants import EDUCATIONAL_DISCLAIMER, STATUS_UNSUPPORTED, STATUS_VERIFIED, SUPPORTED_STOCKS
-
-
-def _utc_iso(dt: Optional[datetime] = None) -> str:
-    target = dt or datetime.now(timezone.utc)
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=timezone.utc)
-    return target.astimezone(timezone.utc).isoformat()
+from app.utils.datetime_utils import utc_iso as _utc_iso
 
 
 def generate_daily_briefing(db: Session, force_refresh: bool = False) -> Dict[str, Any]:

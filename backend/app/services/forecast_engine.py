@@ -24,7 +24,7 @@ Honesty & calibration rules:
   aggregate accuracy / Brier score ONLY when at least 3 evaluated forecasts exist.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 import json
 from typing import Any, Dict, List, Optional
 
@@ -50,21 +50,10 @@ from app.services.market_data import (
 )
 from app.services.research_engine import _score_fundamental_component, _score_news_component
 from app.utils.constants import BENCHMARK_INDEX, EDUCATIONAL_DISCLAIMER, SUPPORTED_STOCKS
+from app.utils.datetime_utils import utc_iso_optional as _utc_iso, utc_now as _utc_now
 
 HORIZON_DAYS = 28
 MIN_EVALUATED_FOR_METRICS = 3
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _utc_iso(dt: Optional[datetime]) -> Optional[str]:
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).isoformat()
 
 
 def _extract_aligned_close_series(

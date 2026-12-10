@@ -160,7 +160,11 @@ export const PriceHistoryChart = React.memo(function PriceHistoryChart({
           </div>
         ) : (
           <>
-            <div style={{ width: '100%', height }}>
+            <div
+              style={{ width: '100%', height }}
+              role="img"
+              aria-label={`${history?.company_name || 'Stock'} ${selectedRange} price history chart with ${points.length} data points${history?.period_change_pct != null ? `, period change ${formatSignedPercent(history.period_change_pct)}` : ''}`}
+            >
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={points} margin={{ top: 10, right: 12, left: 4, bottom: 4 }}>
                   <defs>

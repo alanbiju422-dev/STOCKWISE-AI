@@ -18,17 +18,12 @@ from app.models.intelligence import JobRunLog
 from app.services.backtest_engine import run_walk_forward_backtest_and_calibration
 from app.services.daily_briefing import generate_daily_briefing
 from app.services.forecast_engine import evaluate_due_forecasts
+from app.utils.datetime_utils import utc_iso as _utc_iso
 
 logger = logging.getLogger("stockwise.jobs")
 
 SUPPORTED_JOBS = {"daily_briefing", "evaluate_due_forecasts", "walk_forward_backtest"}
 DEFAULT_MAX_ATTEMPTS = 2
-
-
-def _utc_iso(dt: datetime) -> str:
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).isoformat()
 
 
 def run_tracked_job(

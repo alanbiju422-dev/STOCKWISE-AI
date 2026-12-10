@@ -181,7 +181,7 @@ def _fetch_external_source(url: str) -> Tuple[bool, Optional[str], Optional[str]
                             False,
                             None,
                             None,
-                            f"Unsupported non-text content type '{content_type.split(';')[0]}' for Phase 1 HTML/text verification.",
+                            f"Unsupported non-text content type '{content_type.split(';')[0]}' for HTML/text verification.",
                         )
 
                     chunks: List[bytes] = []

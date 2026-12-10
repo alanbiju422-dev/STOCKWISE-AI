@@ -142,7 +142,7 @@ export function ErrorPanel({ title = 'Unable to retrieve data', message, error =
 export function EmptyPanel({ title = 'No records yet', description, action }) {
   return (
     <div className="panel flex flex-col items-center justify-center gap-2 px-6 py-10 text-center">
-      <Inbox className="h-8 w-8 text-slate-400 dark:text-slate-600" />
+      <Inbox className="h-8 w-8 text-slate-500 dark:text-slate-500" />
       <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">{title}</h3>
       {description && <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">{description}</p>}
       {action && <div className="mt-2">{action}</div>}

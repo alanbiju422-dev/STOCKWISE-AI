@@ -25,13 +25,7 @@ from app.services.market_data import get_stock_history
 from app.services.multi_agent_research import run_multi_agent_debate
 from app.services.research_engine import run_stock_research
 from app.utils.constants import EDUCATIONAL_DISCLAIMER, STATUS_VERIFIED, SUPPORTED_STOCKS
-
-
-def _utc_iso(dt: Optional[datetime] = None) -> str:
-    target = dt or datetime.now(timezone.utc)
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=timezone.utc)
-    return target.astimezone(timezone.utc).isoformat()
+from app.utils.datetime_utils import utc_iso as _utc_iso
 
 
 def generate_structured_research_report(

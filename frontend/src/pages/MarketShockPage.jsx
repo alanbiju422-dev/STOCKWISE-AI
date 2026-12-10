@@ -333,7 +333,7 @@ export function MarketShockPage() {
 
               {activeEvent.document_sha256 && (
                 <div className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3 font-mono text-[11px] dark:border-slate-800 dark:bg-slate-950/60">
-                  <div className="flex items-center gap-1.5 font-sans text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  <div className="flex items-center gap-1.5 font-sans text-[10px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400">
                     <Hash className="h-3 w-3" />
                     SHA-256 Document Integrity Hash (Audit Trail)
                   </div>

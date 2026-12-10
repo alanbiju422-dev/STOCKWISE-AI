@@ -361,7 +361,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
                 type="button"
                 onClick={closeAuthTokenPrompt}
                 aria-label="Close access token dialog"
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                className="rounded-md p-1 text-slate-600 dark:text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -395,7 +395,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
                     type="button"
                     onClick={() => setShowToken((prev) => !prev)}
                     aria-label={showToken ? 'Hide access token' : 'Show access token'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-600 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                   >
                     {showToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
@@ -433,7 +433,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
                     Lock / Clear Token
                   </button>
                 ) : (
-                  <span className="text-[11px] text-slate-400">Session status: Locked</span>
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400">Session status: Locked</span>
                 )}
                 <div className="flex items-center gap-2">
                   <button
@@ -552,7 +552,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
                   onClick={checkHealth}
                   title="Retry backend connection"
                   aria-label="Retry backend connection"
-                  className="rounded p-0.5 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  className="rounded p-0.5 text-slate-600 dark:text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 >
                   <RefreshCw className="h-3 w-3" />
                 </button>
@@ -590,7 +590,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
 
             <div className="flex items-center gap-2">
               <div className="relative hidden sm:block">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-600 dark:text-slate-400" />
                 <select
                   aria-label="Quick jump to stock research"
                   value={selectedQuickStock}

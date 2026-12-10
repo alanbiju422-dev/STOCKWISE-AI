@@ -4,6 +4,7 @@ Only deterministic summaries and explicitly constructed prompts should cross thi
 boundary. Callers own transparent deterministic fallback behaviour.
 """
 
+import re
 from typing import Literal, Optional, Protocol
 
 import httpx
@@ -32,6 +33,27 @@ class AITextResponse(BaseModel):
     provider: Literal["Google Gemini"]
     model: str = Field(min_length=1, max_length=100)
     text: str = Field(min_length=1, max_length=20000)
+
+
+PROHIBITED_AI_ADVICE_PATTERNS = (
+    (re.compile(r"\b(strong\s+buy|strong\s+sell|buy\s+now|sell\s+now|sell\s+immediately)\b", re.IGNORECASE), "direct buy/sell instruction"),
+    (re.compile(r"\b(guaranteed\s+(return|returns|profit|upside|gain)|risk[- ]?free\s+(return|profit|investment))\b", re.IGNORECASE), "guaranteed-return claim"),
+    (re.compile(r"\b(100%\s*(certain|guaranteed|sure)|will\s+definitely\s+(rise|fall|double|outperform))\b", re.IGNORECASE), "certainty claim"),
+)
+
+
+def validate_ai_narrative_faithfulness(text: str) -> Optional[str]:
+    """Screen optional LLM commentary for prohibited investment advice or unsupported certainty claims.
+
+    Returns a short violation reason string when rejected, or None when acceptable.
+    """
+    body = (text or "").strip()
+    if not body:
+        return "empty narrative output"
+    for pattern, label in PROHIBITED_AI_ADVICE_PATTERNS:
+        if pattern.search(body):
+            return f"prohibited {label} detected"
+    return None
 
 
 class AIJudgeNarrative(BaseModel):

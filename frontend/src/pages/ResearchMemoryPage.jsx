@@ -117,7 +117,7 @@ export function ResearchMemoryPage() {
                     <div className="text-[11px] text-slate-500">Research Score Change</div>
                     <div className="mt-2 flex items-center gap-2 font-mono text-lg font-bold">
                       <span>{formatScore(comp.previous_score)}</span>
-                      <ArrowRight className="h-4 w-4 text-slate-400" />
+                      <ArrowRight className="h-4 w-4 text-slate-600 dark:text-slate-400" />
                       <span>{formatScore(comp.current_score)}</span>
                     </div>
                     <div className="mt-1 font-mono text-xs text-slate-500">
@@ -133,7 +133,7 @@ export function ResearchMemoryPage() {
                           ? `${(comp.previous_forecast_prob * 100).toFixed(1)}%`
                           : '—'}
                       </span>
-                      <ArrowRight className="h-4 w-4 text-slate-400" />
+                      <ArrowRight className="h-4 w-4 text-slate-600 dark:text-slate-400" />
                       <span>
                         {comp.current_forecast_prob !== null
                           ? `${(comp.current_forecast_prob * 100).toFixed(1)}%`
@@ -152,7 +152,7 @@ export function ResearchMemoryPage() {
                     <div className="text-[11px] text-slate-500">Risk Classification Shift</div>
                     <div className="mt-2 flex items-center gap-2">
                       <StatusBadge status={comp.previous_risk_level || 'UNAVAILABLE'} />
-                      <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+                      <ArrowRight className="h-3.5 w-3.5 text-slate-600 dark:text-slate-400" />
                       <StatusBadge status={comp.current_risk_level || 'UNAVAILABLE'} />
                     </div>
                   </div>
@@ -161,7 +161,7 @@ export function ResearchMemoryPage() {
                 {/* Previous vs Current Chief Judge Conclusion */}
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="rounded-lg border border-slate-200 p-4 text-xs dark:border-slate-800">
-                    <div className="flex items-center justify-between text-[11px] font-semibold uppercase text-slate-400">
+                    <div className="flex items-center justify-between text-[11px] font-semibold uppercase text-slate-600 dark:text-slate-400">
                       <span>Previous Debate Conclusion</span>
                       <span className="font-mono">{comp.previous_timestamp ? formatTimestamp(comp.previous_timestamp) : 'None'}</span>
                     </div>
@@ -195,7 +195,7 @@ export function ResearchMemoryPage() {
                           <li key={i} className="rounded border border-slate-100 p-2 dark:border-slate-800">
                             <div className="flex items-center justify-between gap-2">
                               <StatusBadge status={ev.status} />
-                              <span className="font-mono text-[10px] text-slate-400">{ev.source_type}</span>
+                              <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">{ev.source_type}</span>
                             </div>
                             <p className="mt-1 text-slate-700 dark:text-slate-300">{ev.summary}</p>
                           </li>
@@ -217,7 +217,7 @@ export function ResearchMemoryPage() {
                           <li key={i} className="rounded border border-rose-100 p-2 dark:border-rose-950/60">
                             <div className="flex items-center justify-between gap-2">
                               <StatusBadge status={ev.status} />
-                              <span className="font-mono text-[10px] text-slate-400">{ev.source_type}</span>
+                              <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">{ev.source_type}</span>
                             </div>
                             <p className="mt-1 text-slate-700 dark:text-slate-300">{ev.summary}</p>
                           </li>
@@ -288,7 +288,7 @@ export function ResearchMemoryPage() {
                       <div key={`sh-${s.id}`} className="rounded-lg border border-slate-100 p-2.5 dark:border-slate-800">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <StatusBadge status={s.firewall_action} />
-                          <span className="font-mono text-[10px] text-slate-400">{formatTimestamp(s.created_at)}</span>
+                          <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">{formatTimestamp(s.created_at)}</span>
                         </div>
                         <div className="mt-1 font-medium text-slate-800 dark:text-slate-200">{s.title}</div>
                       </div>
@@ -330,7 +330,7 @@ export function ResearchMemoryPage() {
                             <StatusBadge status={fc.directional_outlook} />
                             <StatusBadge status={fc.evaluation_status || 'PENDING'} />
                           </div>
-                          <span className="font-mono text-[10px] text-slate-400">
+                          <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">
                             {formatTimestamp(fc.generated_at)}
                           </span>
                         </div>
@@ -363,7 +363,7 @@ export function ResearchMemoryPage() {
                               {ev.kind} #{ev.id} · {ev.source}
                             </span>
                           </div>
-                          <span className="font-mono text-[10px] text-slate-400">
+                          <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">
                             {formatTimestamp(ev.timestamp)}
                           </span>
                         </div>

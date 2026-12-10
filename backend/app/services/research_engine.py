@@ -13,7 +13,9 @@ Core transparency & honesty rules:
   NOT a directional guarantee, and NOT investment advice.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import logging
 import math
 import re
 from typing import Any, Dict, List, Optional
@@ -24,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.models.firewall import FirewallDecision, VerificationSession
 from app.models.research import ResearchHistory
+from app.services import market_data as market_data_service
 from app.services.ai_summarizer import generate_optional_ai_explanation
 from app.services.evidence_verifier import get_verified_claims_for_symbol
 from app.services.market_data import (
@@ -34,6 +37,8 @@ from app.services.market_data import (
 from app.services.news_service import get_market_news
 from app.services.risk_engine import calculate_risk_analysis, compute_period_return, compute_rsi
 from app.utils.constants import EDUCATIONAL_DISCLAIMER, RESEARCH_WEIGHTS, SUPPORTED_STOCKS
+
+logger = logging.getLogger("stockwise.research_engine")
 
 POSITIVE_FINANCIAL_LEXICON = {
     "beat", "beats", "growth", "profit", "surge", "rises", "rose", "gain", "gains",
@@ -524,9 +529,67 @@ def run_stock_research(
         raise ValueError(f"Unsupported stock symbol '{symbol}'.")
 
     meta = SUPPORTED_STOCKS[symbol]
-    quote = get_stock_quote(symbol, db=db, force_refresh=force_refresh)
-    history = get_stock_history(symbol, range_key="6M", db=db, force_refresh=force_refresh)
-    fundamentals = get_stock_fundamentals(symbol, db=db, force_refresh=force_refresh)
+    # Pre-warm independent pure-network upstream fetches concurrently when running live services
+    # (never touches SQLAlchemy Session from worker threads; skipped transparently when unit tests monkeypatch).
+    live_services_active = (
+        get_stock_quote is market_data_service.get_stock_quote
+        and get_stock_history is market_data_service.get_stock_history
+        and get_stock_fundamentals is market_data_service.get_stock_fundamentals
+    )
+    resolved_news_items = prefetched_news_items
+    if live_services_active:
+        need_quote = force_refresh or market_data_service._get_memory_cache("quote", symbol) is None
+        need_hist = force_refresh or market_data_service._get_memory_cache("history", symbol, "6M") is None
+        need_fund = force_refresh or market_data_service._get_memory_cache("fundamentals", symbol) is None
+        need_news = include_live_news and resolved_news_items is None
+
+        tasks = {}
+        if need_quote or need_hist or need_fund or need_news:
+            with ThreadPoolExecutor(max_workers=4, thread_name_prefix="stockwise-research") as pool:
+                if need_quote:
+                    tasks["quote"] = pool.submit(market_data_service._extract_quote_from_yfinance, symbol)
+                if need_hist:
+                    tasks["history"] = pool.submit(market_data_service._extract_history_from_yfinance, symbol, "6M")
+                if need_fund:
+                    tasks["fundamentals"] = pool.submit(market_data_service._extract_fundamentals_from_yfinance, symbol)
+                if need_news:
+                    tasks["news"] = pool.submit(get_market_news, symbol, force_refresh)
+
+                timeout_s = max(6.0, float(market_data_service.settings.http_timeout_seconds) + 2.0)
+                if "quote" in tasks:
+                    try:
+                        q_raw = tasks["quote"].result(timeout=timeout_s)
+                        market_data_service._set_memory_cache("quote", symbol, q_raw)
+                        market_data_service._persist_db_cache(db, symbol, quote=q_raw)
+                    except Exception as exc:
+                        logger.warning("Parallel quote prefetch failed for %s (%s)", symbol, exc.__class__.__name__)
+                if "history" in tasks:
+                    try:
+                        h_raw = tasks["history"].result(timeout=timeout_s)
+                        market_data_service._set_memory_cache("history", symbol, h_raw, extra="6M")
+                        market_data_service._persist_history_db_cache(db, symbol, "6M", h_raw)
+                    except Exception as exc:
+                        logger.warning("Parallel 6M history prefetch failed for %s (%s)", symbol, exc.__class__.__name__)
+                if "fundamentals" in tasks:
+                    try:
+                        f_raw = tasks["fundamentals"].result(timeout=timeout_s)
+                        market_data_service._set_memory_cache("fundamentals", symbol, f_raw)
+                        market_data_service._persist_db_cache(db, symbol, fundamentals=f_raw)
+                    except Exception as exc:
+                        logger.warning("Parallel fundamentals prefetch failed for %s (%s)", symbol, exc.__class__.__name__)
+                if "news" in tasks:
+                    try:
+                        news_payload = tasks["news"].result(timeout=timeout_s)
+                        if not news_payload.get("is_sample_fallback"):
+                            resolved_news_items = news_payload.get("items") or []
+                        else:
+                            resolved_news_items = []
+                    except Exception as exc:
+                        logger.warning("Parallel news prefetch failed for %s (%s)", symbol, exc.__class__.__name__)
+
+    quote = get_stock_quote(symbol, db=db, force_refresh=False if (live_services_active and "quote" in tasks and market_data_service._get_memory_cache("quote", symbol) is not None) else force_refresh)
+    history = get_stock_history(symbol, range_key="6M", db=db, force_refresh=False if (live_services_active and "history" in tasks and market_data_service._get_memory_cache("history", symbol, "6M") is not None) else force_refresh)
+    fundamentals = get_stock_fundamentals(symbol, db=db, force_refresh=False if (live_services_active and "fundamentals" in tasks and market_data_service._get_memory_cache("fundamentals", symbol) is not None) else force_refresh)
     risk = calculate_risk_analysis(symbol, history)
 
     comp_f = _score_fundamental_component(symbol, fundamentals)
@@ -534,7 +597,7 @@ def run_stock_research(
         db,
         symbol,
         include_live_news=include_live_news,
-        prefetched_news_items=prefetched_news_items,
+        prefetched_news_items=resolved_news_items,
         include_workspace_evidence=include_workspace_evidence,
     )
     comp_m = _score_market_component(history, risk)

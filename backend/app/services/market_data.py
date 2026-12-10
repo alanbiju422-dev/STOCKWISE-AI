@@ -7,11 +7,13 @@ Data integrity rules:
 - If upstream Yahoo Finance fails and no real cached snapshot exists, return UNAVAILABLE.
 """
 
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 import logging
 import math
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -22,23 +24,28 @@ import yfinance as yf
 from app.config import get_settings
 from app.models.market_cache import MarketDataCache, MarketHistoryCache
 from app.utils.constants import BENCHMARK_INDEX, CHART_RANGE_CONFIG, SUPPORTED_STOCKS
+from app.utils.datetime_utils import utc_iso as _utc_iso, utc_now as _utc_now
 
 logger = logging.getLogger("stockwise.market_data")
 settings = get_settings()
 
-# In-memory short-lived caches keyed by (kind, symbol, extra)
-_MEMORY_CACHE: Dict[Tuple[str, str, str], Tuple[float, Dict[str, Any]]] = {}
+# Thread-safe bounded LRU short-lived cache keyed by (kind, symbol, extra)
+MAX_MEMORY_CACHE_ENTRIES = 256
+_MEMORY_CACHE_LOCK = threading.Lock()
+_MEMORY_CACHE: "OrderedDict[Tuple[str, str, str], Tuple[float, Dict[str, Any]]]" = OrderedDict()
+_INFLIGHT_GUARD = threading.Lock()
+_INFLIGHT_LOCKS: Dict[Tuple[str, str, str], threading.Lock] = {}
 
 
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _utc_iso(dt: Optional[datetime] = None) -> str:
-    target = dt or _utc_now()
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=timezone.utc)
-    return target.astimezone(timezone.utc).isoformat()
+def _get_inflight_lock(key: Tuple[str, str, str]) -> threading.Lock:
+    with _INFLIGHT_GUARD:
+        lock = _INFLIGHT_LOCKS.get(key)
+        if lock is None:
+            if len(_INFLIGHT_LOCKS) >= MAX_MEMORY_CACHE_ENTRIES:
+                _INFLIGHT_LOCKS.clear()
+            lock = threading.Lock()
+            _INFLIGHT_LOCKS[key] = lock
+        return lock
 
 
 def _safe_float(value: Any, decimals: Optional[int] = 2) -> Optional[float]:
@@ -66,22 +73,31 @@ def _safe_int(value: Any) -> Optional[int]:
 
 def _get_memory_cache(kind: str, symbol: str, extra: str = "") -> Optional[Dict[str, Any]]:
     key = (kind, symbol, extra)
-    entry = _MEMORY_CACHE.get(key)
-    if not entry:
+    with _MEMORY_CACHE_LOCK:
+        entry = _MEMORY_CACHE.get(key)
+        if not entry:
+            return None
+        ts, payload = entry
+        if (time.monotonic() - ts) <= settings.market_cache_ttl_seconds:
+            _MEMORY_CACHE.move_to_end(key)
+            return payload
+        _MEMORY_CACHE.pop(key, None)
         return None
-    ts, payload = entry
-    if (time.monotonic() - ts) <= settings.market_cache_ttl_seconds:
-        return payload
-    return None
 
 
 def _set_memory_cache(kind: str, symbol: str, payload: Dict[str, Any], extra: str = "") -> None:
-    _MEMORY_CACHE[(kind, symbol, extra)] = (time.monotonic(), payload)
+    key = (kind, symbol, extra)
+    with _MEMORY_CACHE_LOCK:
+        _MEMORY_CACHE[key] = (time.monotonic(), payload)
+        _MEMORY_CACHE.move_to_end(key)
+        while len(_MEMORY_CACHE) > MAX_MEMORY_CACHE_ENTRIES:
+            _MEMORY_CACHE.popitem(last=False)
 
 
 def clear_memory_cache() -> None:
     """Helper used primarily in tests or explicit cache invalidation."""
-    _MEMORY_CACHE.clear()
+    with _MEMORY_CACHE_LOCK:
+        _MEMORY_CACHE.clear()
 
 
 def _persist_history_db_cache(
@@ -304,57 +320,26 @@ def _extract_quote_from_yfinance(symbol: str) -> Dict[str, Any]:
 
 
 def get_stock_quote(symbol: str, db: Optional[Session] = None, force_refresh: bool = False) -> Dict[str, Any]:
-    """Fetch quote for a supported stock or benchmark index with transparent caching."""
-    meta = _build_metadata(symbol)
-
+    """Fetch quote for a supported stock or benchmark index with single-flight deduplication and caching."""
     if not force_refresh:
         cached_mem = _get_memory_cache("quote", symbol)
         if cached_mem is not None:
             return cached_mem
 
-    try:
-        quote = _extract_quote_from_yfinance(symbol)
-        _set_memory_cache("quote", symbol, quote)
-        _persist_db_cache(db, symbol, quote=quote)
-        return quote
-    except Exception as exc:
-        logger.warning("Live quote fetch failed for %s (%s)", symbol, exc.__class__.__name__)
-        # Fallback strictly to previously stored real data if present
-        db_record = _load_db_cache(db, symbol)
-        if db_record and db_record.quote_json:
-            try:
-                cached_quote = json.loads(db_record.quote_json)
-                cached_quote["data_status"] = "CACHED"
-                cached_quote["is_cached"] = True
-                cached_quote["note"] = (
-                    "Live market data fetch was temporarily unavailable. Showing previously retrieved cached market snapshot "
-                    f"from {cached_quote.get('fetched_at', _utc_iso(db_record.fetched_at))}."
-                )
-                cached_quote["error"] = "Upstream market data provider temporarily unavailable."
-                return cached_quote
-            except Exception:
-                pass
-
-        return {
-            **meta,
-            "current_price": None,
-            "previous_close": None,
-            "price_change": None,
-            "percent_change": None,
-            "day_high": None,
-            "day_low": None,
-            "volume": None,
-            "market_cap": None,
-            "week_52_high": None,
-            "week_52_low": None,
-            "data_status": "UNAVAILABLE",
-            "is_cached": False,
-            "fetched_at": _utc_iso(),
-            "market_timestamp": None,
-            "source": "Yahoo Finance (yfinance)",
-            "note": "Live market data is currently unavailable and no prior cached snapshot exists. No placeholder prices are generated.",
-            "error": "Upstream market data provider temporarily unavailable.",
-        }
+    inflight_lock = _get_inflight_lock(("quote", symbol, ""))
+    with inflight_lock:
+        if not force_refresh:
+            cached_mem = _get_memory_cache("quote", symbol)
+            if cached_mem is not None:
+                return cached_mem
+        try:
+            quote = _extract_quote_from_yfinance(symbol)
+            _set_memory_cache("quote", symbol, quote)
+            _persist_db_cache(db, symbol, quote=quote)
+            return quote
+        except Exception as exc:
+            logger.warning("Live quote fetch failed for %s (%s)", symbol, exc.__class__.__name__)
+            return _build_quote_fallback(symbol, db)
 
 
 def _build_quote_fallback(symbol: str, db: Optional[Session]) -> Dict[str, Any]:
@@ -372,8 +357,8 @@ def _build_quote_fallback(symbol: str, db: Optional[Session]) -> Dict[str, Any]:
             )
             cached_quote["error"] = "Upstream market data provider temporarily unavailable."
             return cached_quote
-        except Exception:
-            pass
+        except Exception as cache_exc:
+            logger.warning("Failed to parse cached quote JSON for %s (%s)", symbol, cache_exc.__class__.__name__)
 
     return {
         **meta,
@@ -462,8 +447,8 @@ def _extract_history_from_yfinance(symbol: str, range_key: str) -> Dict[str, Any
             day_slice = hist[dates == latest_day]
             if len(day_slice) >= 2:
                 hist = day_slice
-        except Exception:
-            pass
+        except Exception as cache_exc:
+            logger.warning("Failed to parse cached quote JSON for %s (%s)", symbol, cache_exc.__class__.__name__)
 
     if interval == "1d" and len(hist) >= 20:
         hist["SMA20"] = hist["Close"].rolling(window=20).mean()
@@ -690,6 +675,49 @@ def _normalize_dividend_yield_pct(value: Any) -> Optional[float]:
     return None
 
 
+def _extract_fundamentals_from_yfinance(symbol: str) -> Dict[str, Any]:
+    """Fetch company fundamental metrics directly from Yahoo Finance (pure network call)."""
+    ticker = yf.Ticker(symbol)
+    info = ticker.info or {}
+    if not isinstance(info, dict) or not info:
+        raise RuntimeError(f"Yahoo Finance returned empty company fundamentals for {symbol}.")
+
+    payload = {
+        "symbol": symbol,
+        "trailing_pe": _safe_float(info.get("trailingPE")),
+        "forward_pe": _safe_float(info.get("forwardPE")),
+        "price_to_book": _safe_float(info.get("priceToBook")),
+        "return_on_equity_pct": _normalize_ratio_pct(info.get("returnOnEquity")),
+        "profit_margin_pct": _normalize_ratio_pct(info.get("profitMargins")),
+        "revenue_growth_pct": _normalize_ratio_pct(info.get("revenueGrowth")),
+        "debt_to_equity": _safe_float(info.get("debtToEquity")),
+        "dividend_yield_pct": _normalize_dividend_yield_pct(info.get("dividendYield")),
+        "market_cap": _safe_float(info.get("marketCap"), decimals=0),
+        "beta": _safe_float(info.get("beta")),
+        "data_status": "LIVE",
+        "is_cached": False,
+        "fetched_at": _utc_iso(),
+        "source": "Yahoo Finance (yfinance)",
+        "error": None,
+    }
+
+    available_count = sum(
+        1
+        for k in (
+            "trailing_pe",
+            "price_to_book",
+            "return_on_equity_pct",
+            "profit_margin_pct",
+            "revenue_growth_pct",
+            "debt_to_equity",
+        )
+        if payload[k] is not None
+    )
+    if available_count == 0:
+        raise RuntimeError(f"No usable fundamental metrics were returned for {symbol}.")
+    return payload
+
+
 def get_stock_fundamentals(
     symbol: str,
     db: Optional[Session] = None,
@@ -704,45 +732,7 @@ def get_stock_fundamentals(
             return cached_mem
 
     try:
-        ticker = yf.Ticker(symbol)
-        info = ticker.info or {}
-        if not isinstance(info, dict) or not info:
-            raise RuntimeError(f"Yahoo Finance returned empty company fundamentals for {symbol}.")
-
-        payload = {
-            "symbol": symbol,
-            "trailing_pe": _safe_float(info.get("trailingPE")),
-            "forward_pe": _safe_float(info.get("forwardPE")),
-            "price_to_book": _safe_float(info.get("priceToBook")),
-            "return_on_equity_pct": _normalize_ratio_pct(info.get("returnOnEquity")),
-            "profit_margin_pct": _normalize_ratio_pct(info.get("profitMargins")),
-            "revenue_growth_pct": _normalize_ratio_pct(info.get("revenueGrowth")),
-            "debt_to_equity": _safe_float(info.get("debtToEquity")),
-            "dividend_yield_pct": _normalize_dividend_yield_pct(info.get("dividendYield")),
-            "market_cap": _safe_float(info.get("marketCap"), decimals=0),
-            "beta": _safe_float(info.get("beta")),
-            "data_status": "LIVE",
-            "is_cached": False,
-            "fetched_at": _utc_iso(),
-            "source": "Yahoo Finance (yfinance)",
-            "error": None,
-        }
-
-        available_count = sum(
-            1
-            for k in (
-                "trailing_pe",
-                "price_to_book",
-                "return_on_equity_pct",
-                "profit_margin_pct",
-                "revenue_growth_pct",
-                "debt_to_equity",
-            )
-            if payload[k] is not None
-        )
-        if available_count == 0:
-            raise RuntimeError(f"No usable fundamental metrics were returned for {symbol}.")
-
+        payload = _extract_fundamentals_from_yfinance(symbol)
         _set_memory_cache("fundamentals", symbol, payload)
         _persist_db_cache(db, symbol, fundamentals=payload)
         return payload
@@ -756,8 +746,8 @@ def get_stock_fundamentals(
                 cached["is_cached"] = True
                 cached["error"] = "Upstream company fundamentals provider temporarily unavailable."
                 return cached
-            except Exception:
-                pass
+            except Exception as cache_exc:
+                logger.warning("Failed to parse cached fundamentals JSON for %s (%s)", symbol, cache_exc.__class__.__name__)
 
         return {
             "symbol": symbol,

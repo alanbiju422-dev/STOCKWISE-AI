@@ -382,7 +382,7 @@ export function FirewallAndIntegrityPanel() {
 
               {activeDecision.document_sha256 && (
                 <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
-                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase text-slate-400">
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase text-slate-600 dark:text-slate-400">
                     <Hash className="h-3 w-3" />
                     SHA-256 Content Hash
                   </div>
@@ -459,7 +459,7 @@ export function FirewallAndIntegrityPanel() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <StatusBadge status={d.action} />
-                    <span className="font-mono text-[10px] text-slate-400">{formatTimestamp(d.created_at)}</span>
+                    <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">{formatTimestamp(d.created_at)}</span>
                   </div>
                   <div className="mt-1 line-clamp-1 font-medium text-slate-800 dark:text-slate-200">
                     {d.submitted_title || d.raw_content}
@@ -495,7 +495,7 @@ export function FirewallAndIntegrityPanel() {
                   <div className="mt-1 break-all font-mono text-[10px] text-slate-500">
                     SHA-256: {doc.sha256_hash}
                   </div>
-                  <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                  <div className="mt-0.5 font-mono text-[10px] text-slate-600 dark:text-slate-400">
                     {doc.document_uid} · {formatTimestamp(doc.uploaded_at)}
                   </div>
                 </div>

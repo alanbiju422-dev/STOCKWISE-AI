@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.models.portfolio import PaperPortfolio, PortfolioHolding, PortfolioTransaction
 from app.services.market_data import get_stock_history, get_stock_quote
 from app.utils.constants import BENCHMARK_INDEX, EDUCATIONAL_DISCLAIMER, SUPPORTED_STOCKS
+from app.utils.datetime_utils import utc_iso as _utc_iso
 
 RISK_FREE_RATE_ANNUAL = 0.065  # 6.5% indicative Indian 91-day T-bill educational benchmark
 
@@ -74,13 +75,6 @@ STRESS_SCENARIOS: Dict[str, Dict[str, Any]] = {
         "fallback_shock_pct": 10.0,
     },
 }
-
-
-def _utc_iso(dt: Optional[datetime] = None) -> str:
-    target = dt or datetime.now(timezone.utc)
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=timezone.utc)
-    return target.astimezone(timezone.utc).isoformat()
 
 
 def ensure_default_portfolio(db: Session) -> PaperPortfolio:

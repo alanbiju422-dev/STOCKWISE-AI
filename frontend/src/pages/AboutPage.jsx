@@ -189,13 +189,13 @@ export function AboutPage() {
         {health ? (
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">API Status</div>
+              <div className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">API Status</div>
               <div className="mt-1 font-mono text-xs font-semibold text-slate-900 dark:text-white">
                 {String(health.status || 'unknown').toUpperCase()}
               </div>
             </div>
             <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">
+              <div className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 Database {health.database_engine ? `(${health.database_engine.toUpperCase()})` : ''}
               </div>
               <div className="mt-1 font-mono text-xs font-semibold text-slate-900 dark:text-white">
@@ -203,19 +203,19 @@ export function AboutPage() {
               </div>
             </div>
             <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Access Mode</div>
+              <div className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">Access Mode</div>
               <div className="mt-1 font-mono text-xs font-semibold text-slate-900 dark:text-white">
                 {health.access_control?.mode || 'open_local'}
               </div>
             </div>
             <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">Optional Gemini AI</div>
+              <div className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">Optional Gemini AI</div>
               <div className="mt-1 font-mono text-xs font-semibold text-slate-900 dark:text-white">
                 {health.integrations?.gemini_ai_summary || 'Unavailable'}
               </div>
             </div>
             <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400">News Provider</div>
+              <div className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">News Provider</div>
               <div className="mt-1 truncate font-mono text-xs font-semibold text-slate-900 dark:text-white">
                 {health.integrations?.news_provider || 'Unavailable'}
               </div>

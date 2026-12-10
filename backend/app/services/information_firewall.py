@@ -41,6 +41,7 @@ from app.services.advanced_evidence_engine import (
 from app.services.evidence_verifier import _detect_related_symbol
 from app.services.manipulation_detector import evaluate_manipulation_rules
 from app.utils.security import inspect_source_url, sanitize_untrusted_text
+from app.utils.datetime_utils import utc_iso as _utc_iso
 
 ACTION_ACCEPT = "ACCEPT"
 ACTION_REQUEST_VERIFICATION = "REQUEST VERIFICATION"
@@ -136,13 +137,6 @@ COORDINATED_PROMO_PATTERNS = [
         "Clickbait or deceptive phishing/headline framing",
     ),
 ]
-
-
-def _utc_iso(dt: Optional[datetime] = None) -> str:
-    target = dt or datetime.now(timezone.utc)
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=timezone.utc)
-    return target.astimezone(timezone.utc).isoformat()
 
 
 def compute_sha256(content_bytes: bytes) -> str:

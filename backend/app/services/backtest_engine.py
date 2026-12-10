@@ -33,6 +33,7 @@ from app.services.risk_engine import (
     compute_rsi,
 )
 from app.utils.constants import BENCHMARK_INDEX, SUPPORTED_STOCKS
+from app.utils.datetime_utils import utc_iso as _utc_iso
 
 HORIZON_TRADING_DAYS = 20  # ~4 calendar weeks on NSE
 MIN_LOOKBACK_BARS = 65
@@ -57,13 +58,6 @@ CALIBRATED_TECHNICAL_WEIGHTS: Dict[str, float] = {
 }
 LOGIT_SCALE_FACTOR = 1.45
 MIN_TECHNICAL_COVERAGE = 0.40
-
-
-def _utc_iso(dt: Optional[datetime] = None) -> str:
-    target = dt or datetime.now(timezone.utc)
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=timezone.utc)
-    return target.astimezone(timezone.utc).isoformat()
 
 
 def _clamp(val: float, lo: float, hi: float) -> float:
@@ -464,6 +458,7 @@ def run_walk_forward_backtest_and_calibration(
         "Strict anti-leakage guarantee: features at date t use exclusively closes in (t - 125 .. t]; out-of-sample test dates begin strictly after the latest training target date (embargoed split).",
         "Live calibrated inference applies Platt/Isotonic strictly to the exact same 126-bar 4-feature technical logit/probability; fundamentals and verified evidence are reported separately as contextual research overlays to prevent feature skew.",
         "Probability calibration is marked is_calibrated=True ONLY when sufficient out-of-sample observations and distinct calendar windows exist AND calibrated Brier strictly improves over uncalibrated Brier and remains below 0.25.",
+        "Model-selection disclosure: Platt scaling and PAVA Isotonic candidates are both evaluated on the same embargoed OOS window; small-sample selection optimism is possible until multi-year nested holdout history accumulates.",
     ]
 
     split_idx = int(total_obs * 0.60)

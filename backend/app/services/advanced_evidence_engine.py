@@ -41,6 +41,7 @@ from app.services.evidence_verifier import (
 )
 from app.services.manipulation_detector import evaluate_manipulation_rules
 from app.utils.security import inspect_source_url, sanitize_untrusted_text
+from app.utils.datetime_utils import utc_iso as _utc_iso
 
 ADV_STATUS_VERIFIED = "VERIFIED"
 ADV_STATUS_PARTIALLY_VERIFIED = "PARTIALLY VERIFIED"
@@ -69,13 +70,6 @@ DATE_EXTRACT_REGEX = re.compile(
     r"\b(\d{4}-\d{2}-\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+20\d{2})\b",
     re.IGNORECASE,
 )
-
-
-def _utc_iso(dt: Optional[datetime] = None) -> str:
-    target = dt or datetime.now(timezone.utc)
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=timezone.utc)
-    return target.astimezone(timezone.utc).isoformat()
 
 
 def extract_factual_claims(text: str, max_claims: int = 8) -> List[Dict[str, Any]]:

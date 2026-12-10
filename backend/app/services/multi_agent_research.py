@@ -18,6 +18,7 @@ Strict honesty guarantees:
 
 from datetime import datetime, timezone
 import json
+import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
@@ -26,8 +27,16 @@ from app.models.debate import AgentAnalysis, ResearchSession
 from app.models.evidence import EvidenceClaim
 from app.models.firewall import FirewallDecision, VerificationSession
 from app.services.research_engine import run_stock_research
-from app.services.ai_provider import AIJudgeNarrative, AITextRequest, get_configured_ai_provider
+from app.services.ai_provider import (
+    AIJudgeNarrative,
+    AITextRequest,
+    get_configured_ai_provider,
+    validate_ai_narrative_faithfulness,
+)
 from app.utils.constants import EDUCATIONAL_DISCLAIMER, STATUS_VERIFIED, SUPPORTED_STOCKS
+from app.utils.datetime_utils import utc_iso as _utc_iso
+
+logger = logging.getLogger("stockwise.debate")
 
 SECTOR_STRUCTURAL_RISKS: Dict[str, List[str]] = {
     "Energy and diversified": [
@@ -43,13 +52,6 @@ SECTOR_STRUCTURAL_RISKS: Dict[str, List[str]] = {
         "INR/USD currency fluctuations and enterprise AI delivery-model transition pressures.",
     ],
 }
-
-
-def _utc_iso(dt: Optional[datetime] = None) -> str:
-    target = dt or datetime.now(timezone.utc)
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=timezone.utc)
-    return target.astimezone(timezone.utc).isoformat()
 
 
 def _clamp(val: float, lo: float = 0.05, hi: float = 0.95) -> float:
@@ -743,12 +745,19 @@ def _try_gemini_judge_refinement(
             if text_out[:4].lower() == "json":
                 text_out = text_out[4:].lstrip()
         parsed = AIJudgeNarrative.model_validate_json(text_out)
+        violation = (
+            validate_ai_narrative_faithfulness(parsed.final_thesis)
+            or validate_ai_narrative_faithfulness(parsed.final_explanation)
+        )
+        if violation is not None:
+            logger.warning("Rejected unfaithful Gemini Chief Judge narrative (%s); retaining deterministic synthesis.", violation)
+            return False, judge
         refined = dict(judge)
         refined["final_thesis"] = parsed.final_thesis
         refined["final_explanation"] = parsed.final_explanation
         return True, refined
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Gemini Chief Judge refinement fell back to deterministic synthesis (%s).", exc.__class__.__name__)
     return False, judge
 
 

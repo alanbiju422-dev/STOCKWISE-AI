@@ -27,6 +27,7 @@ from app.services.information_firewall import (
 )
 from app.services.research_engine import run_stock_research
 from app.utils.constants import SUPPORTED_STOCKS
+from app.utils.datetime_utils import utc_iso as _utc_iso
 
 PREDEFINED_SHOCK_SCENARIOS: Dict[str, Dict[str, Any]] = {
     "real-rbi-liquidity": {
@@ -76,13 +77,6 @@ PREDEFINED_SHOCK_SCENARIOS: Dict[str, Dict[str, Any]] = {
         "is_predefined_demo": True,
     },
 }
-
-
-def _utc_iso(dt: Optional[datetime] = None) -> str:
-    target = dt or datetime.now(timezone.utc)
-    if target.tzinfo is None:
-        target = target.replace(tzinfo=timezone.utc)
-    return target.astimezone(timezone.utc).isoformat()
 
 
 def list_predefined_scenarios() -> List[Dict[str, Any]]:

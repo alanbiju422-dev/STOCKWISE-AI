@@ -217,7 +217,7 @@ export function PassageEvidencePanel() {
                 <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {Object.entries(activeSession.evidence_quality?.rubric_factors || {}).map(([k, v]) => (
                     <div key={k} className="rounded bg-white px-2.5 py-1.5 font-mono text-[10px] dark:bg-slate-900">
-                      <span className="text-slate-400">{k.replace(/_/g, ' ')}:</span>{' '}
+                      <span className="text-slate-600 dark:text-slate-400">{k.replace(/_/g, ' ')}:</span>{' '}
                       <strong className="text-slate-900 dark:text-white">{v}</strong>
                     </div>
                   ))}
@@ -246,7 +246,7 @@ export function PassageEvidencePanel() {
                         ))}
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="font-mono text-[10px] text-slate-400">
+                        <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">
                           TF-IDF {cl.similarity_score?.toFixed(2)}
                         </span>
                         <StatusBadge status={cl.verification_status} />
@@ -256,7 +256,7 @@ export function PassageEvidencePanel() {
                     <p className="mt-1 text-slate-600 dark:text-slate-400">{cl.explanation}</p>
                     {cl.matched_passage && (
                       <blockquote className="mt-2 rounded border-l-4 border-accent-500 bg-slate-50 p-2.5 font-mono text-[11px] text-slate-700 dark:bg-slate-950 dark:text-slate-300">
-                        <div className="mb-1 font-sans text-[10px] font-semibold uppercase text-slate-400">
+                        <div className="mb-1 font-sans text-[10px] font-semibold uppercase text-slate-600 dark:text-slate-400">
                           Matched Source Passage
                         </div>
                         &quot;{cl.matched_passage}&quot;

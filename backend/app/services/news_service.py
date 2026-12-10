@@ -9,10 +9,12 @@ Strict honesty guarantee:
 Never present sample demonstration news as live real-world news.
 """
 
+from collections import OrderedDict
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
 import logging
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote_plus
@@ -28,8 +30,10 @@ logger = logging.getLogger("stockwise.news")
 settings = get_settings()
 
 MAX_RSS_BYTES = 1024 * 1024  # 1 MB safe XML feed size cap
+MAX_NEWS_CACHE_ENTRIES = 64
 
-_NEWS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_NEWS_CACHE_LOCK = threading.Lock()
+_NEWS_CACHE: "OrderedDict[str, Tuple[float, Dict[str, Any]]]" = OrderedDict()
 NEWS_CACHE_TTL_SECONDS = 300
 
 STOCK_SEARCH_QUERIES: Dict[str, str] = {
@@ -170,7 +174,7 @@ def _fetch_from_newsapi(symbol: str, limit: int = 5) -> List[Dict[str, Any]]:
 def _fetch_from_google_news_rss(symbol: str, limit: int = 5) -> List[Dict[str, Any]]:
     query = quote_plus(STOCK_SEARCH_QUERIES[symbol])
     rss_url = f"https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
-    headers = {"User-Agent": "StockwiseAI-Phase1/0.1 (+educational-research)"}
+    headers = {"User-Agent": "StockwiseAI/0.4 (+educational-research)"}
 
     with httpx.Client(timeout=settings.http_timeout_seconds, follow_redirects=True, headers=headers) as client:
         resp = client.get(rss_url)
@@ -231,7 +235,8 @@ def _fetch_from_google_news_rss(symbol: str, limit: int = 5) -> List[Dict[str, A
 
 
 def clear_news_cache() -> None:
-    _NEWS_CACHE.clear()
+    with _NEWS_CACHE_LOCK:
+        _NEWS_CACHE.clear()
 
 
 def get_market_news(
@@ -241,10 +246,15 @@ def get_market_news(
 ) -> Dict[str, Any]:
     """Return live verified-source news feed or clearly labeled SAMPLE DATA fallback."""
     cache_key = f"{symbol or 'ALL'}:{limit_per_stock}"
-    if not force_refresh and cache_key in _NEWS_CACHE:
-        ts, cached_payload = _NEWS_CACHE[cache_key]
-        if (time.monotonic() - ts) <= NEWS_CACHE_TTL_SECONDS:
-            return cached_payload
+    if not force_refresh:
+        with _NEWS_CACHE_LOCK:
+            entry = _NEWS_CACHE.get(cache_key)
+            if entry is not None:
+                ts, cached_payload = entry
+                if (time.monotonic() - ts) <= NEWS_CACHE_TTL_SECONDS:
+                    _NEWS_CACHE.move_to_end(cache_key)
+                    return cached_payload
+                _NEWS_CACHE.pop(cache_key, None)
 
     target_symbols = [symbol] if symbol and symbol in SUPPORTED_STOCKS else list(SUPPORTED_STOCKS.keys())
     collected: List[Dict[str, Any]] = []
@@ -312,5 +322,9 @@ def get_market_news(
             ),
         }
 
-    _NEWS_CACHE[cache_key] = (time.monotonic(), payload)
+    with _NEWS_CACHE_LOCK:
+        _NEWS_CACHE[cache_key] = (time.monotonic(), payload)
+        _NEWS_CACHE.move_to_end(cache_key)
+        while len(_NEWS_CACHE) > MAX_NEWS_CACHE_ENTRIES:
+            _NEWS_CACHE.popitem(last=False)
     return payload

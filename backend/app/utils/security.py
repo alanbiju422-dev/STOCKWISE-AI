@@ -148,11 +148,19 @@ def build_ssrf_safe_httpx_client(
     headers: Optional[dict] = None,
     follow_redirects: bool = False,
 ) -> httpx.Client:
-    """Create an httpx.Client whose underlying TCP transport pins and validates IPs against SSRF."""
+    """Create an httpx.Client whose underlying TCP transport pins and validates IPs against SSRF.
+
+    Fails closed if the httpcore transport interface changes so connect-time DNS rebinding
+    protection can never silently disappear across dependency upgrades.
+    """
     transport = httpx.HTTPTransport(retries=0)
-    # Attach SSRF-validating connect_tcp backend directly to httpcore pool
-    if hasattr(transport, "_pool") and hasattr(transport._pool, "_network_backend"):
-        transport._pool._network_backend = SSRFSafeNetworkBackend()
+    pool = getattr(transport, "_pool", None)
+    if pool is None or not hasattr(pool, "_network_backend"):
+        transport.close()
+        raise RuntimeError(
+            "SSRF fail-closed guard: unable to attach SSRFSafeNetworkBackend to httpcore transport."
+        )
+    pool._network_backend = SSRFSafeNetworkBackend()
     return httpx.Client(
         timeout=timeout,
         follow_redirects=follow_redirects,

@@ -8,11 +8,17 @@ Strict trust & isolation rules:
 - Fails gracefully on missing API key, timeout, or upstream errors.
 """
 
+import logging
 from typing import Any, Dict
 
-from app.services.ai_provider import AITextRequest, get_configured_ai_provider
+from app.services.ai_provider import (
+    AITextRequest,
+    get_configured_ai_provider,
+    validate_ai_narrative_faithfulness,
+)
 from app.config import get_settings
 
+logger = logging.getLogger("stockwise.ai_summarizer")
 settings = get_settings()
 
 
@@ -66,6 +72,20 @@ def generate_optional_ai_explanation(research_summary_context: Dict[str, Any]) -
         result = provider.generate(
             AITextRequest(agent_role="research", prompt=prompt, temperature=0.2, max_output_tokens=260)
         )
+        violation = validate_ai_narrative_faithfulness(result.text)
+        if violation is not None:
+            logger.warning("Rejected unfaithful Gemini research narrative (%s); using deterministic view.", violation)
+            return {
+                "enabled": False,
+                "status": "FILTERED_FALLBACK",
+                "provider": result.provider,
+                "model": result.model,
+                "summary": None,
+                "note": (
+                    f"Optional Gemini narrative was withheld by faithfulness validation ({violation}). "
+                    "Deterministic research metrics remain active."
+                ),
+            }
 
         return {
             "enabled": True,
@@ -74,8 +94,8 @@ def generate_optional_ai_explanation(research_summary_context: Dict[str, Any]) -
             "model": result.model,
             "summary": result.text,
             "note": (
-                "Gemini-assisted narrative derived solely from the deterministic metrics on this page. "
-                "Cannot alter verification statuses or create evidence."
+                "Gemini-assisted narrative derived solely from the deterministic metrics on this page "
+                "and screened for prohibited investment advice. Cannot alter verification statuses or create evidence."
             ),
         }
     except Exception as exc:

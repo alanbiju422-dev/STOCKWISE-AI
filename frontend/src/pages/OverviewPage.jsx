@@ -298,7 +298,7 @@ export function OverviewPage() {
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">{desc}</div>
               </div>
             </div>
-            <ArrowRight className="h-4 w-4 shrink-0 text-slate-400" />
+            <ArrowRight className="h-4 w-4 shrink-0 text-slate-600 dark:text-slate-400" />
           </button>
         ))}
       </section>
@@ -378,7 +378,7 @@ export function OverviewPage() {
                       <div className="metric-value mt-1 text-xs font-bold text-slate-900 dark:text-white">
                         {comp.available ? formatScore(comp.score) : 'N/A'}
                       </div>
-                      <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                      <div className="mt-0.5 font-mono text-[10px] text-slate-600 dark:text-slate-400">
                         {comp.available ? `${Math.round(comp.effective_weight * 100)}% wt` : 'Excluded'}
                       </div>
                     </div>
@@ -519,7 +519,7 @@ export function OverviewPage() {
                   <div key={claim.id} className="py-3 first:pt-0 last:pb-0">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <StatusBadge status={claim.verification_status} />
-                      <span className="font-mono text-[10px] text-slate-400">
+                      <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">
                         {formatTimestamp(claim.submitted_at)}
                       </span>
                     </div>

@@ -214,13 +214,13 @@ export function ForecastPage() {
 
                   <div className="mt-4 grid grid-cols-2 gap-2 text-[11px]">
                     <div className="rounded-lg border border-slate-200/70 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
-                      <div className="text-slate-400">Baseline Stock</div>
+                      <div className="text-slate-600 dark:text-slate-400">Baseline Stock</div>
                       <div className="metric-value mt-0.5 font-semibold text-slate-900 dark:text-white">
                         {formatINR(activeForecast.baseline_stock_price)}
                       </div>
                     </div>
                     <div className="rounded-lg border border-slate-200/70 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
-                      <div className="text-slate-400">Baseline NIFTY 50</div>
+                      <div className="text-slate-600 dark:text-slate-400">Baseline NIFTY 50</div>
                       <div className="metric-value mt-0.5 font-semibold text-slate-900 dark:text-white">
                         {formatNumber(activeForecast.baseline_benchmark_price)}
                       </div>
@@ -361,23 +361,23 @@ export function ForecastPage() {
 
             <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
               <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Stored Forecasts</div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">Stored Forecasts</div>
                 <div className="metric-value mt-1 text-xl font-bold">{accountability.total_forecasts}</div>
               </div>
               <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Pending (In Horizon)</div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">Pending (In Horizon)</div>
                 <div className="metric-value mt-1 text-xl font-bold text-amber-600 dark:text-amber-400">
                   {accountability.pending_count}
                 </div>
               </div>
               <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Evaluated</div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">Evaluated</div>
                 <div className="metric-value mt-1 text-xl font-bold text-emerald-600 dark:text-emerald-400">
                   {accountability.evaluated_count}
                 </div>
               </div>
               <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Directional Accuracy</div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">Directional Accuracy</div>
                 <div className="metric-value mt-1 text-xl font-bold">
                   {accountability.metrics_available && accountability.directional_accuracy_pct !== null
                     ? `${accountability.directional_accuracy_pct}%`
@@ -385,7 +385,7 @@ export function ForecastPage() {
                 </div>
               </div>
               <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Mean Brier Score</div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">Mean Brier Score</div>
                 <div className="metric-value mt-1 text-xl font-bold">
                   {accountability.metrics_available && accountability.mean_brier_score !== null
                     ? accountability.mean_brier_score.toFixed(4)
@@ -530,44 +530,44 @@ export function ForecastPage() {
                   </div>
                   <p className="text-slate-700 dark:text-slate-300">{calibration.calibration_reason}</p>
                 </div>
-                <span className="font-mono text-[10px] text-slate-400">
+                <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">
                   Run #{calibration.id} · {formatTimestamp(calibration.created_at)}
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
                 <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                  <div className="text-[10px] uppercase text-slate-400">OOS / Total Obs</div>
+                  <div className="text-[10px] uppercase text-slate-600 dark:text-slate-400">OOS / Total Obs</div>
                   <div className="metric-value mt-1 text-base font-bold">
                     {calibration.oos_observations} / {calibration.total_observations}
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                  <div className="text-[10px] uppercase text-slate-400">Uncal. Brier</div>
+                  <div className="text-[10px] uppercase text-slate-600 dark:text-slate-400">Uncal. Brier</div>
                   <div className="metric-value mt-1 text-base font-bold">
                     {calibration.uncalibrated_brier !== null ? calibration.uncalibrated_brier.toFixed(4) : '—'}
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                  <div className="text-[10px] uppercase text-slate-400">Cal. Brier</div>
+                  <div className="text-[10px] uppercase text-slate-600 dark:text-slate-400">Cal. Brier</div>
                   <div className="metric-value mt-1 text-base font-bold">
                     {calibration.calibrated_brier !== null ? calibration.calibrated_brier.toFixed(4) : '—'}
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                  <div className="text-[10px] uppercase text-slate-400">MAE / RMSE</div>
+                  <div className="text-[10px] uppercase text-slate-600 dark:text-slate-400">MAE / RMSE</div>
                   <div className="metric-value mt-1 text-base font-bold">
                     {calibration.mae !== null ? `${calibration.mae.toFixed(3)} / ${calibration.rmse?.toFixed(3)}` : '—'}
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                  <div className="text-[10px] uppercase text-slate-400">Dir. Accuracy</div>
+                  <div className="text-[10px] uppercase text-slate-600 dark:text-slate-400">Dir. Accuracy</div>
                   <div className="metric-value mt-1 text-base font-bold">
                     {calibration.directional_accuracy_pct !== null ? `${calibration.directional_accuracy_pct}%` : '—'}
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
-                  <div className="text-[10px] uppercase text-slate-400">Coverage</div>
+                  <div className="text-[10px] uppercase text-slate-600 dark:text-slate-400">Coverage</div>
                   <div className="metric-value mt-1 text-base font-bold">
                     {calibration.prediction_coverage_pct !== null ? `${calibration.prediction_coverage_pct}%` : '—'}
                   </div>
@@ -605,7 +605,7 @@ export function ForecastPage() {
                       </div>
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-xs">
-                          <thead className="border-b border-slate-100 text-[10px] uppercase text-slate-400 dark:border-slate-800">
+                          <thead className="border-b border-slate-100 text-[10px] uppercase text-slate-600 dark:text-slate-400 dark:border-slate-800">
                             <tr>
                               <th className="px-3 py-2">Symbol</th>
                               <th className="px-3 py-2">Obs</th>
@@ -647,7 +647,7 @@ export function ForecastPage() {
                       </div>
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-xs">
-                          <thead className="border-b border-slate-100 text-[10px] uppercase text-slate-400 dark:border-slate-800">
+                          <thead className="border-b border-slate-100 text-[10px] uppercase text-slate-600 dark:text-slate-400 dark:border-slate-800">
                             <tr>
                               <th className="px-3 py-2">Period</th>
                               <th className="px-3 py-2">Obs</th>

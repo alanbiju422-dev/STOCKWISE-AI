@@ -26,14 +26,7 @@ from app.models.intelligence import ResearchReport
 from app.models.research import ResearchHistory
 from app.models.shock import MarketShockEvent
 from app.utils.constants import STATUS_VERIFIED, SUPPORTED_STOCKS
-
-
-def _utc_iso(dt: Optional[datetime]) -> Optional[str]:
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).isoformat()
+from app.utils.datetime_utils import utc_iso_optional as _utc_iso
 
 
 def _to_aware(dt: Optional[datetime]) -> Optional[datetime]:

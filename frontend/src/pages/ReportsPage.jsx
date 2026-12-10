@@ -174,7 +174,7 @@ export function ReportsPage() {
                     Score {formatScore(rep.research_score)}
                   </div>
                   <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500">{rep.executive_summary}</p>
-                  <div className="mt-1 font-mono text-[10px] text-slate-400">
+                  <div className="mt-1 font-mono text-[10px] text-slate-600 dark:text-slate-400">
                     {formatTimestamp(rep.generated_at)}
                   </div>
                 </button>

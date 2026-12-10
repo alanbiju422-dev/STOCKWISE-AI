@@ -117,7 +117,7 @@ export const ResearchScoreCard = React.memo(function ResearchScoreCard({ researc
                 <span
                   className={`metric-value text-4xl font-bold ${
                     !hasScore
-                      ? 'text-slate-400'
+                      ? 'text-slate-600 dark:text-slate-400'
                       : overall >= 0.1
                         ? 'text-emerald-600 dark:text-emerald-400'
                         : overall <= -0.1

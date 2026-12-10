@@ -33,8 +33,16 @@ export const ComponentScoreChart = React.memo(function ComponentScoreChart({ fun
     },
   ], [fundamental, news, market]);
 
+  const ariaSummary = rows
+    .map((r) => `${r.name}: ${r.available ? r.score.toFixed(2) : 'unavailable'}`)
+    .join(', ');
+
   return (
-    <div className="h-44 w-full">
+    <div
+      className="h-44 w-full"
+      role="img"
+      aria-label={`Research component score breakdown — ${ariaSummary}`}
+    >
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 20, left: 10, bottom: 4 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#94A3B8" opacity={0.18} horizontal={false} />
