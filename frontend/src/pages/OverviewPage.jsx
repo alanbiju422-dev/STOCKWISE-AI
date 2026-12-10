@@ -15,7 +15,7 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
-import { api, canAccessWorkspace, subscribeAuthState } from '../services/api';
+import { api } from '../services/api';
 import {
   formatNumber,
   formatScore,
@@ -32,7 +32,6 @@ import { PriceHistoryChart } from '../charts/PriceHistoryChart';
 
 export function OverviewPage() {
   const navigate = useNavigate();
-  const [workspaceAccess, setWorkspaceAccess] = useState(canAccessWorkspace());
 
   const [overview, setOverview] = useState(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
@@ -50,8 +49,6 @@ export function OverviewPage() {
   const [newsData, setNewsData] = useState(null);
   const [recentClaims, setRecentClaims] = useState([]);
 
-  useEffect(() => subscribeAuthState(() => setWorkspaceAccess(canAccessWorkspace())), []);
-
   const loadOverview = useCallback(async (forceRefresh = false) => {
     if (forceRefresh) {
       setRefreshing(true);
@@ -63,7 +60,7 @@ export function OverviewPage() {
       const [ov, news, claims] = await Promise.all([
         api.getMarketOverview(forceRefresh),
         api.getMarketNews('', forceRefresh).catch(() => null),
-        workspaceAccess ? api.getEvidenceClaims('', 5).catch(() => []) : Promise.resolve([]),
+        api.getEvidenceClaims('', 5).catch(() => []),
       ]);
       setOverview(ov);
       if (news) setNewsData(news);
@@ -74,7 +71,7 @@ export function OverviewPage() {
       setOverviewLoading(false);
       setRefreshing(false);
     }
-  }, [workspaceAccess]);
+  }, []);
 
   useEffect(() => {
     loadOverview(false);

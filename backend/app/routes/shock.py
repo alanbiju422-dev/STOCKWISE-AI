@@ -18,6 +18,7 @@ from app.services.market_shock_simulator import (
 )
 from app.utils.access_control import require_mutation_access, require_workspace_access
 from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
+from app.utils.visitor_session import get_visitor_session_id
 
 router = APIRouter(prefix="/shock", tags=["Live Market Shock Simulator"])
 
@@ -36,6 +37,7 @@ def get_shock_scenarios() -> List[MarketShockScenarioInfo]:
 )
 def simulate_market_shock(
     body: MarketShockRunRequest,
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> MarketShockEventResponse:
     """Execute a live backend Market Shock simulation (predefined scenario or custom test event)."""
@@ -48,6 +50,7 @@ def simulate_market_shock(
             event_text=body.event_text,
             source_url=body.source_url,
             affected_symbols=body.affected_symbols,
+            visitor_session_id=visitor_session_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -61,7 +64,15 @@ def simulate_market_shock(
 )
 def get_shock_history(
     limit: int = Query(default=25, ge=1, le=100),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> List[MarketShockEventResponse]:
-    """List persisted Market Shock simulation history."""
-    return [MarketShockEventResponse(**item) for item in list_shock_events(db=db, limit=limit)]
+    """List persisted Market Shock simulation history owned by the calling visitor."""
+    return [
+        MarketShockEventResponse(**item)
+        for item in list_shock_events(
+            db=db,
+            limit=limit,
+            visitor_session_id=visitor_session_id,
+        )
+    ]

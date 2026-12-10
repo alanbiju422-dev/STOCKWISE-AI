@@ -14,8 +14,9 @@ from app.utils.access_control import (
     verify_demo_token_or_raise,
 )
 from app.utils.constants import SUPPORTED_STOCKS
-from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
+from app.utils.rate_limit import rate_limit_ai, rate_limit_default
 from app.utils.security import validate_stock_symbol
+from app.utils.visitor_session import get_visitor_session_id
 
 router = APIRouter(prefix="/research", tags=["Stock Research Desk"])
 
@@ -28,23 +29,29 @@ router = APIRouter(prefix="/research", tags=["Stock Research Desk"])
 def get_research_history(
     symbol: Optional[str] = Query(default=None, description="Optional stock symbol filter."),
     limit: int = Query(default=20, ge=1, le=100),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> List[ResearchHistoryItem]:
-    """Return persisted deterministic research engine calculation history from the database."""
+    """Return persisted deterministic research engine calculation history for the calling visitor session."""
     normalized = validate_stock_symbol(symbol) if symbol else None
     if normalized and normalized not in SUPPORTED_STOCKS:
         raise HTTPException(
             status_code=404,
             detail=f"Unsupported symbol '{symbol}'. Supported: {', '.join(SUPPORTED_STOCKS.keys())}.",
         )
-    rows = list_research_history(db=db, symbol=normalized, limit=limit)
+    rows = list_research_history(
+        db=db,
+        symbol=normalized,
+        limit=limit,
+        visitor_session_id=visitor_session_id,
+    )
     return [ResearchHistoryItem(**item) for item in rows]
 
 
 @router.get(
     "/{symbol}",
     response_model=StockResearchResponse,
-    dependencies=[Depends(rate_limit_expensive)],
+    dependencies=[Depends(rate_limit_ai)],
 )
 def get_stock_research(
     symbol: str,
@@ -52,14 +59,13 @@ def get_stock_research(
     persist: bool = Query(default=True, description="Persist this research snapshot in database history."),
     x_stockwise_token: Optional[str] = Header(default=None),
     authorization: Optional[str] = Header(default=None),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> StockResearchResponse:
     """Run the deterministic directional research engine (S = 0.35F + 0.25N + 0.40M) for a stock.
 
-    In controlled demo_token mode, persisting a snapshot (persist=true) requires valid authorization;
-    unauthenticated read-only calls (persist=false) return public market analysis ONLY — strictly
-    excluding private workspace claims/firewall/verification records and disabling live Gemini calls
-    and upstream DB cache refreshes.
+    In public mode (default), anonymous visitors run full research with session-isolated evidence,
+    persisted history, and rate-limited optional Gemini commentary.
     """
     if persist:
         verify_demo_token_or_raise(
@@ -87,5 +93,6 @@ def get_stock_research(
         persist_history=persist,
         include_workspace_evidence=authorized,
         include_ai_summary=authorized,
+        visitor_session_id=visitor_session_id,
     )
     return StockResearchResponse(**payload)

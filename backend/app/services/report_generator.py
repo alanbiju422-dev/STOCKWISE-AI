@@ -32,6 +32,7 @@ def generate_structured_research_report(
     db: Session,
     symbol: str,
     force_refresh: bool = False,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Generate and persist a comprehensive 16-section research report strictly from real system outputs."""
     if symbol not in SUPPORTED_STOCKS:
@@ -40,10 +41,22 @@ def generate_structured_research_report(
     meta = SUPPORTED_STOCKS[symbol]
     company = str(meta["company_name"])
 
-    research = run_stock_research(symbol=symbol, db=db, force_refresh=force_refresh, persist_history=True)
+    research = run_stock_research(
+        symbol=symbol,
+        db=db,
+        force_refresh=force_refresh,
+        persist_history=True,
+        visitor_session_id=visitor_session_id,
+    )
     # Reuse the 6M history already refreshed and cached by run_stock_research instead of re-fetching upstream
     history_6m = get_stock_history(symbol, range_key="6M", db=db, force_refresh=False)
-    debate = run_multi_agent_debate(db=db, symbol=symbol, force_refresh=False, research_payload=research)
+    debate = run_multi_agent_debate(
+        db=db,
+        symbol=symbol,
+        force_refresh=False,
+        research_payload=research,
+        visitor_session_id=visitor_session_id,
+    )
     forecast = generate_four_week_forecast(
         db=db,
         symbol=symbol,
@@ -52,30 +65,21 @@ def generate_structured_research_report(
         prefetched_quote=research.get("quote"),
         prefetched_fundamentals=research.get("fundamentals"),
         prefetched_stock_history=history_6m,
+        visitor_session_id=visitor_session_id,
     )
 
-    # Gather actual stored supporting vs contradictory/quarantined evidence
-    claims = (
-        db.query(EvidenceClaim)
-        .filter(EvidenceClaim.related_symbol == symbol)
-        .order_by(EvidenceClaim.submitted_at.desc())
-        .limit(10)
-        .all()
-    )
-    ver_sessions = (
-        db.query(VerificationSession)
-        .filter(VerificationSession.related_symbol == symbol)
-        .order_by(VerificationSession.created_at.desc())
-        .limit(6)
-        .all()
-    )
-    fw_items = (
-        db.query(FirewallDecision)
-        .filter(FirewallDecision.related_symbol == symbol)
-        .order_by(FirewallDecision.created_at.desc())
-        .limit(8)
-        .all()
-    )
+    # Gather actual stored supporting vs contradictory/quarantined evidence scoped to the calling visitor
+    claims_q = db.query(EvidenceClaim).filter(EvidenceClaim.related_symbol == symbol)
+    ver_q = db.query(VerificationSession).filter(VerificationSession.related_symbol == symbol)
+    fw_q = db.query(FirewallDecision).filter(FirewallDecision.related_symbol == symbol)
+    if visitor_session_id is not None:
+        claims_q = claims_q.filter(EvidenceClaim.visitor_session_id == visitor_session_id)
+        ver_q = ver_q.filter(VerificationSession.visitor_session_id == visitor_session_id)
+        fw_q = fw_q.filter(FirewallDecision.visitor_session_id == visitor_session_id)
+
+    claims = claims_q.order_by(EvidenceClaim.submitted_at.desc()).limit(10).all()
+    ver_sessions = ver_q.order_by(VerificationSession.created_at.desc()).limit(6).all()
+    fw_items = fw_q.order_by(FirewallDecision.created_at.desc()).limit(8).all()
 
     evidence_references: List[Dict[str, Any]] = list(debate.get("evidence_pool") or [])
     contradictory_evidence: List[Dict[str, Any]] = []
@@ -215,6 +219,7 @@ def generate_structured_research_report(
     }
 
     report_row = ResearchReport(
+        visitor_session_id=visitor_session_id,
         stock_symbol=symbol,
         company_name=company,
         report_title=report_title,
@@ -442,8 +447,11 @@ def list_reports(
     db: Session,
     symbol: Optional[str] = None,
     limit: int = 20,
+    visitor_session_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     query = db.query(ResearchReport)
+    if visitor_session_id is not None:
+        query = query.filter(ResearchReport.visitor_session_id == visitor_session_id)
     if symbol:
         query = query.filter(ResearchReport.stock_symbol == symbol.upper())
     rows = query.order_by(ResearchReport.generated_at.desc(), ResearchReport.id.desc()).limit(limit).all()

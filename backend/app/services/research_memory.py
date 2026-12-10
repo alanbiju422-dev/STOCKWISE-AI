@@ -35,57 +35,60 @@ def _to_aware(dt: Optional[datetime]) -> Optional[datetime]:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
-def get_research_memory_for_stock(db: Session, symbol: str) -> Dict[str, Any]:
+def get_research_memory_for_stock(
+    db: Session,
+    symbol: str,
+    visitor_session_id: Optional[str] = None,
+) -> Dict[str, Any]:
     """Assemble full timestamped memory and Previous vs. Current comparison for a supported stock."""
     if symbol not in SUPPORTED_STOCKS:
         raise ValueError(f"Unsupported stock symbol '{symbol}'.")
 
     company = str(SUPPORTED_STOCKS[symbol]["company_name"])
 
+    def _scope(query, model):
+        if visitor_session_id is not None:
+            return query.filter(model.visitor_session_id == visitor_session_id)
+        return query
+
     research_rows = (
-        db.query(ResearchHistory)
-        .filter(ResearchHistory.stock_symbol == symbol)
+        _scope(db.query(ResearchHistory).filter(ResearchHistory.stock_symbol == symbol), ResearchHistory)
         .order_by(ResearchHistory.analysis_timestamp.desc(), ResearchHistory.id.desc())
         .limit(20)
         .all()
     )
     debate_rows = (
-        db.query(ResearchSession)
-        .filter(ResearchSession.stock_symbol == symbol)
+        _scope(db.query(ResearchSession).filter(ResearchSession.stock_symbol == symbol), ResearchSession)
         .order_by(ResearchSession.created_at.desc(), ResearchSession.id.desc())
         .limit(15)
         .all()
     )
     forecast_rows = (
-        db.query(ForecastRecord)
-        .filter(ForecastRecord.stock_symbol == symbol)
+        _scope(db.query(ForecastRecord).filter(ForecastRecord.stock_symbol == symbol), ForecastRecord)
         .order_by(ForecastRecord.generated_at.desc(), ForecastRecord.id.desc())
         .limit(15)
         .all()
     )
     claim_rows = (
-        db.query(EvidenceClaim)
-        .filter(EvidenceClaim.related_symbol == symbol)
+        _scope(db.query(EvidenceClaim).filter(EvidenceClaim.related_symbol == symbol), EvidenceClaim)
         .order_by(EvidenceClaim.submitted_at.desc(), EvidenceClaim.id.desc())
         .limit(20)
         .all()
     )
     ver_rows = (
-        db.query(VerificationSession)
-        .filter(VerificationSession.related_symbol == symbol)
+        _scope(db.query(VerificationSession).filter(VerificationSession.related_symbol == symbol), VerificationSession)
         .order_by(VerificationSession.created_at.desc(), VerificationSession.id.desc())
         .limit(15)
         .all()
     )
     fw_rows = (
-        db.query(FirewallDecision)
-        .filter(FirewallDecision.related_symbol == symbol)
+        _scope(db.query(FirewallDecision).filter(FirewallDecision.related_symbol == symbol), FirewallDecision)
         .order_by(FirewallDecision.created_at.desc(), FirewallDecision.id.desc())
         .limit(15)
         .all()
     )
     shock_rows = (
-        db.query(MarketShockEvent)
+        _scope(db.query(MarketShockEvent), MarketShockEvent)
         .order_by(MarketShockEvent.created_at.desc(), MarketShockEvent.id.desc())
         .limit(30)
         .all()
@@ -95,8 +98,7 @@ def get_research_memory_for_stock(db: Session, symbol: str) -> Dict[str, Any]:
     ][:15]
 
     report_rows = (
-        db.query(ResearchReport)
-        .filter(ResearchReport.stock_symbol == symbol)
+        _scope(db.query(ResearchReport).filter(ResearchReport.stock_symbol == symbol), ResearchReport)
         .order_by(ResearchReport.generated_at.desc(), ResearchReport.id.desc())
         .limit(10)
         .all()

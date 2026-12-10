@@ -16,15 +16,13 @@ const MOCK_QUOTE = (symbol, name, price) => ({
   fetched_at: '2026-12-10T10:00:00Z',
 });
 
-async function installApiMocks(page, { tokenRequired = false, failOverviewOnce = false } = {}) {
+async function installApiMocks(page, { failOverviewOnce = false, rateLimitDebate = false } = {}) {
   let overviewCalls = 0;
-  let unlocked = !tokenRequired;
 
   await page.route('**/api/**', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname;
-    const suppliedToken = req.headers()['x-stockwise-token'] || '';
 
     if (path === '/api/health') {
       return route.fulfill({
@@ -34,18 +32,26 @@ async function installApiMocks(page, { tokenRequired = false, failOverviewOnce =
           status: 'ok',
           database: 'connected',
           database_engine: 'sqlite',
-          access_control: { mode: tokenRequired ? 'demo_token' : 'open_local', token_required: tokenRequired },
+          access_control: {
+            mode: 'public',
+            public_access: true,
+            token_required: false,
+            admin_protected: true,
+            visitor_session_isolation: true,
+          },
           gemini_configured: true,
         }),
       });
     }
 
-    if (path === '/api/auth/verify') {
-      if (suppliedToken === 'valid-demo-token') {
-        unlocked = true;
-        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ authenticated: true }) });
-      }
-      return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ detail: 'Invalid token' }) });
+    if (rateLimitDebate && path === '/api/debate/RELIANCE.NS' && req.method() === 'POST') {
+      return route.fulfill({
+        status: 429,
+        headers: { 'Content-Type': 'application/json', 'Retry-After': '60' },
+        body: JSON.stringify({
+          detail: 'Rate limit exceeded for AI research/debate/report endpoints (6 requests/minute, 60s cooldown). Please wait 60s and retry.',
+        }),
+      });
     }
 
     if (path === '/api/stocks/overview') {
@@ -153,9 +159,6 @@ async function installApiMocks(page, { tokenRequired = false, failOverviewOnce =
     }
 
     if (path === '/api/evidence/claims' || path.startsWith('/api/firewall/')) {
-      if (tokenRequired && !unlocked && suppliedToken !== 'valid-demo-token') {
-        return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ detail: 'Token required' }) });
-      }
       if (path === '/api/evidence/verify' || path === '/api/firewall/verify-passages') {
         return route.fulfill({
           status: 200,
@@ -343,20 +346,23 @@ test('boots dashboard, navigates core workflows, and supports portfolio, debate,
   await exportReq;
 });
 
-test('handles controlled demo access unlock flow and recovers from transient API failure', async ({ page }) => {
-  await installApiMocks(page, { tokenRequired: true, failOverviewOnce: true });
+test('supports public access with zero demo-token prompts, recovers from 503 failure, and displays 429 cooldown clearly', async ({ page }) => {
+  await installApiMocks(page, { failOverviewOnce: true, rateLimitDebate: true });
 
   await page.goto('/');
+  // Verify ZERO demo-token buttons or banners exist anywhere
+  await expect(page.getByRole('button', { name: /Manage demo access token/i })).toHaveCount(0);
+  await expect(page.getByText(/Controlled Demo Mode:/i)).toHaveCount(0);
+
   // Initial 503 renders ErrorPanel and Retry recovers cleanly
   await expect(page.getByRole('alert').first()).toBeVisible();
   await page.getByRole('button', { name: /Retry/i }).first().click();
   await expect(page.getByRole('heading', { name: 'Reliance Industries' }).first()).toBeVisible();
 
-  // Controlled Demo Token modal flow
-  await page.getByRole('button', { name: /Manage demo access token/i }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  await dialog.locator('input').fill('valid-demo-token');
-  await dialog.getByRole('button', { name: /Verify & Save|Unlock/i }).click();
-  await expect(dialog).not.toBeVisible();
+  // Trigger HTTP 429 cooldown on AI debate endpoint and verify clear user-facing cooldown explanation
+  await page.getByRole('link', { name: /Multi-Agent Debate/i }).first().click();
+  await expect(page).toHaveURL(/\/debate/);
+  await page.getByRole('button', { name: /Run Debate \(RELIANCE\.NS\)/i }).click();
+  await expect(page.getByText(/Rate Limit Cooldown \(429\)/i)).toBeVisible();
+  await expect(page.getByText(/60s cooldown/i)).toBeVisible();
 });

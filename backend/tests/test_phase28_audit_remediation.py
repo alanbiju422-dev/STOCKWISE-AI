@@ -557,10 +557,12 @@ def test_audit003_proxy_header_spoof_rejected_rightmost_hop_and_bounded_buckets(
 def test_audit004_private_workspace_sentinel_never_leaks_and_blocks_unauth_gemini(client, db_session, monkeypatch):
     """Unauthenticated GET /api/research/{symbol}?persist=false must NEVER expose workspace rows or call Gemini."""
     sentinel = "PRIVATE_INTERNAL_MEMO_XYZ"
+    owner_session = "audit004_owner_session_01"
     now = datetime.now(timezone.utc)
 
     db_session.add(
         EvidenceClaim(
+            visitor_session_id=owner_session,
             claim_text=f"Reliance profit surge analysis {sentinel}",
             source_url="https://www.reuters.com/private-note",
             related_symbol="RELIANCE.NS",
@@ -573,6 +575,7 @@ def test_audit004_private_workspace_sentinel_never_leaks_and_blocks_unauth_gemin
     )
     db_session.add(
         FirewallDecision(
+            visitor_session_id=owner_session,
             source_channel="DOCUMENT_UPLOAD",
             related_symbol="RELIANCE.NS",
             submitted_title=f"Internal Memo {sentinel}",
@@ -593,6 +596,7 @@ def test_audit004_private_workspace_sentinel_never_leaks_and_blocks_unauth_gemin
     )
     db_session.add(
         VerificationSession(
+            visitor_session_id=owner_session,
             submitted_text=f"Verified private guidance note {sentinel}",
             source_url="https://www.ril.com/investors",
             source_title="Private Filing",
@@ -642,10 +646,10 @@ def test_audit004_private_workspace_sentinel_never_leaks_and_blocks_unauth_gemin
         # Persist=true remains strictly 401 when unauthenticated
         assert client.get("/api/research/RELIANCE.NS?persist=true").status_code == 401
 
-        # Authenticated workspace user receives full workspace research + AI explanation
+        # Authenticated workspace owner receives full workspace research + AI explanation
         auth_resp = client.get(
             "/api/research/RELIANCE.NS?persist=false",
-            headers={"X-Stockwise-Token": token},
+            headers={"X-Stockwise-Token": token, "X-Stockwise-Session": owner_session},
         )
         assert auth_resp.status_code == 200
         assert sentinel in auth_resp.text

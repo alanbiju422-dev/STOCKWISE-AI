@@ -18,6 +18,7 @@ class VerificationSession(Base):
     __tablename__ = "verification_sessions"
 
     id = Column(Integer, primary_key=True, index=True)
+    visitor_session_id = Column(String(64), nullable=True, index=True)
     submitted_text = Column(Text, nullable=False)
     source_url = Column(Text, nullable=True)
     source_title = Column(String(512), nullable=True)
@@ -45,6 +46,7 @@ class FirewallDecision(Base):
     __tablename__ = "firewall_decisions"
 
     id = Column(Integer, primary_key=True, index=True)
+    visitor_session_id = Column(String(64), nullable=True, index=True)
     source_channel = Column(String(40), nullable=False, index=True)
     related_symbol = Column(String(32), nullable=True, index=True)
     submitted_title = Column(String(512), nullable=True)
@@ -79,6 +81,7 @@ class DocumentIntegrityRecord(Base):
     __tablename__ = "document_integrity_records"
 
     id = Column(Integer, primary_key=True, index=True)
+    visitor_session_id = Column(String(64), nullable=True, index=True)
     firewall_decision_id = Column(
         Integer,
         ForeignKey("firewall_decisions.id", ondelete="SET NULL"),

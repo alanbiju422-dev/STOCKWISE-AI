@@ -185,6 +185,7 @@ def evaluate_firewall_submission(
     run_live_verification: bool = True,
     prefer_reference_passage: bool = False,
     raw_bytes_override: Optional[bytes] = None,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run full Information Firewall pipeline: inspect -> detect -> verify -> decide -> persist."""
     raw_content = content.strip()
@@ -365,6 +366,7 @@ def evaluate_firewall_submission(
 
     now = datetime.now(timezone.utc)
     fw_row = FirewallDecision(
+        visitor_session_id=visitor_session_id,
         source_channel=source_channel,
         related_symbol=resolved_symbol,
         submitted_title=title.strip()[:500] if title and title.strip() else None,
@@ -391,6 +393,7 @@ def evaluate_firewall_submission(
     if filename or source_channel in {"DOCUMENT_UPLOAD", "MARKET_SHOCK"}:
         safe_name = sanitize_untrusted_text(filename or f"{source_channel.lower()}-{now.strftime('%Y%m%d%H%M%S')}.txt", max_length=200)
         doc_rec = DocumentIntegrityRecord(
+            visitor_session_id=visitor_session_id,
             firewall_decision_id=fw_row.id,
             document_uid=f"DOC-{uuid.uuid4().hex[:12].upper()}",
             original_filename=safe_name,
@@ -440,17 +443,27 @@ def list_firewall_decisions(
     db: Session,
     action_filter: Optional[str] = None,
     limit: int = 40,
+    visitor_session_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     query = db.query(FirewallDecision)
+    if visitor_session_id is not None:
+        query = query.filter(FirewallDecision.visitor_session_id == visitor_session_id)
     if action_filter:
         query = query.filter(FirewallDecision.action == action_filter.upper())
     rows = query.order_by(FirewallDecision.created_at.desc(), FirewallDecision.id.desc()).limit(limit).all()
     return [serialize_firewall_decision(r) for r in rows]
 
 
-def list_document_integrity_records(db: Session, limit: int = 30) -> List[Dict[str, Any]]:
+def list_document_integrity_records(
+    db: Session,
+    limit: int = 30,
+    visitor_session_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    query = db.query(DocumentIntegrityRecord)
+    if visitor_session_id is not None:
+        query = query.filter(DocumentIntegrityRecord.visitor_session_id == visitor_session_id)
     rows = (
-        db.query(DocumentIntegrityRecord)
+        query
         .order_by(DocumentIntegrityRecord.uploaded_at.desc(), DocumentIntegrityRecord.id.desc())
         .limit(limit)
         .all()

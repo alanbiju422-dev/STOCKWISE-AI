@@ -77,12 +77,20 @@ STRESS_SCENARIOS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def ensure_default_portfolio(db: Session) -> PaperPortfolio:
-    """Ensure at least one educational paper portfolio exists so the page is immediately usable."""
-    existing = db.query(PaperPortfolio).order_by(PaperPortfolio.id.asc()).first()
+def _scoped_portfolio_query(db: Session, visitor_session_id: Optional[str] = None):
+    query = db.query(PaperPortfolio)
+    if visitor_session_id is not None:
+        query = query.filter(PaperPortfolio.visitor_session_id == visitor_session_id)
+    return query
+
+
+def ensure_default_portfolio(db: Session, visitor_session_id: Optional[str] = None) -> PaperPortfolio:
+    """Ensure at least one educational paper portfolio exists for the calling session."""
+    existing = _scoped_portfolio_query(db, visitor_session_id).order_by(PaperPortfolio.id.asc()).first()
     if existing:
         return existing
     default_pf = PaperPortfolio(
+        visitor_session_id=visitor_session_id,
         name="Core NSE Paper Portfolio",
         description="Default educational paper-trading portfolio for tracking NSE large-cap research positions.",
         max_position_concentration_pct=50.0,
@@ -95,9 +103,9 @@ def ensure_default_portfolio(db: Session) -> PaperPortfolio:
     return default_pf
 
 
-def list_portfolios(db: Session) -> List[Dict[str, Any]]:
-    ensure_default_portfolio(db)
-    rows = db.query(PaperPortfolio).order_by(PaperPortfolio.id.asc()).all()
+def list_portfolios(db: Session, visitor_session_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    ensure_default_portfolio(db, visitor_session_id=visitor_session_id)
+    rows = _scoped_portfolio_query(db, visitor_session_id).order_by(PaperPortfolio.id.asc()).all()
     return [
         {
             "id": p.id,
@@ -117,8 +125,10 @@ def create_portfolio(
     max_position_concentration_pct: float = 50.0,
     max_sector_exposure_pct: float = 60.0,
     max_drawdown_threshold_pct: float = 15.0,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     pf = PaperPortfolio(
+        visitor_session_id=visitor_session_id,
         name=name.strip(),
         description=description.strip() if description and description.strip() else None,
         max_position_concentration_pct=max_position_concentration_pct,
@@ -128,18 +138,22 @@ def create_portfolio(
     db.add(pf)
     db.commit()
     db.refresh(pf)
-    return get_portfolio_detail(db, pf.id)
+    return get_portfolio_detail(db, pf.id, visitor_session_id=visitor_session_id)
 
 
-def delete_portfolio(db: Session, portfolio_id: int) -> Optional[Dict[str, Any]]:
+def delete_portfolio(
+    db: Session,
+    portfolio_id: int,
+    visitor_session_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
     """Safely delete an educational paper portfolio and its cascaded holdings/transactions."""
-    pf = db.query(PaperPortfolio).filter(PaperPortfolio.id == portfolio_id).first()
+    pf = _scoped_portfolio_query(db, visitor_session_id).filter(PaperPortfolio.id == portfolio_id).first()
     if pf is None:
         return None
     pf_name = pf.name
     db.delete(pf)
     db.commit()
-    remaining = db.query(PaperPortfolio).count()
+    remaining = _scoped_portfolio_query(db, visitor_session_id).count()
     return {
         "deleted_id": portfolio_id,
         "name": pf_name,
@@ -153,8 +167,9 @@ def update_portfolio_limits(
     max_position_concentration_pct: float,
     max_sector_exposure_pct: float,
     max_drawdown_threshold_pct: float,
+    visitor_session_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    pf = db.query(PaperPortfolio).filter(PaperPortfolio.id == portfolio_id).first()
+    pf = _scoped_portfolio_query(db, visitor_session_id).filter(PaperPortfolio.id == portfolio_id).first()
     if pf is None:
         return None
     pf.max_position_concentration_pct = max_position_concentration_pct
@@ -162,7 +177,7 @@ def update_portfolio_limits(
     pf.max_drawdown_threshold_pct = max_drawdown_threshold_pct
     pf.updated_at = datetime.now(timezone.utc)
     db.commit()
-    return get_portfolio_detail(db, portfolio_id)
+    return get_portfolio_detail(db, portfolio_id, visitor_session_id=visitor_session_id)
 
 
 def add_holding(
@@ -172,13 +187,14 @@ def add_holding(
     quantity: float,
     purchase_price: float,
     notes: Optional[str] = None,
+    visitor_session_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     symbol = stock_symbol.strip().upper()
     if symbol not in SUPPORTED_STOCKS:
         raise ValueError(
             f"Unsupported stock '{stock_symbol}'. Supported: {', '.join(SUPPORTED_STOCKS.keys())}."
         )
-    portfolio_query = db.query(PaperPortfolio).filter(PaperPortfolio.id == portfolio_id)
+    portfolio_query = _scoped_portfolio_query(db, visitor_session_id).filter(PaperPortfolio.id == portfolio_id)
     if db.get_bind().dialect.name == "postgresql":
         portfolio_query = portfolio_query.with_for_update()
     pf = portfolio_query.first()
@@ -233,7 +249,7 @@ def add_holding(
     except Exception:
         db.rollback()
         raise
-    return get_portfolio_detail(db, portfolio_id)
+    return get_portfolio_detail(db, portfolio_id, visitor_session_id=visitor_session_id)
 
 
 def sell_holding(
@@ -243,6 +259,7 @@ def sell_holding(
     quantity: float,
     sell_price: Optional[float] = None,
     notes: Optional[str] = None,
+    visitor_session_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Execute a hypothetical partial SELL or full SELL transaction with exact quantity checks."""
     symbol = stock_symbol.strip().upper()
@@ -253,7 +270,7 @@ def sell_holding(
         quote = get_stock_quote(symbol, db=db)
         quoted_price = quote.get("current_price")
 
-    portfolio_query = db.query(PaperPortfolio).filter(PaperPortfolio.id == portfolio_id)
+    portfolio_query = _scoped_portfolio_query(db, visitor_session_id).filter(PaperPortfolio.id == portfolio_id)
     if db.get_bind().dialect.name == "postgresql":
         portfolio_query = portfolio_query.with_for_update()
     pf = portfolio_query.first()
@@ -323,11 +340,16 @@ def sell_holding(
     except Exception:
         db.rollback()
         raise
-    return get_portfolio_detail(db, portfolio_id)
+    return get_portfolio_detail(db, portfolio_id, visitor_session_id=visitor_session_id)
 
 
-def remove_holding(db: Session, portfolio_id: int, holding_id: int) -> Optional[Dict[str, Any]]:
-    pf = db.query(PaperPortfolio).filter(PaperPortfolio.id == portfolio_id).first()
+def remove_holding(
+    db: Session,
+    portfolio_id: int,
+    holding_id: int,
+    visitor_session_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    pf = _scoped_portfolio_query(db, visitor_session_id).filter(PaperPortfolio.id == portfolio_id).first()
     if pf is None:
         return None
     holding = (
@@ -358,7 +380,7 @@ def remove_holding(db: Session, portfolio_id: int, holding_id: int) -> Optional[
     db.delete(holding)
     pf.updated_at = now
     db.commit()
-    return get_portfolio_detail(db, portfolio_id)
+    return get_portfolio_detail(db, portfolio_id, visitor_session_id=visitor_session_id)
 
 
 def _compute_portfolio_historical_analytics(
@@ -520,8 +542,12 @@ def _compute_portfolio_historical_analytics(
     }
 
 
-def get_portfolio_detail(db: Session, portfolio_id: int) -> Optional[Dict[str, Any]]:
-    pf = db.query(PaperPortfolio).filter(PaperPortfolio.id == portfolio_id).first()
+def get_portfolio_detail(
+    db: Session,
+    portfolio_id: int,
+    visitor_session_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    pf = _scoped_portfolio_query(db, visitor_session_id).filter(PaperPortfolio.id == portfolio_id).first()
     if pf is None:
         return None
 
@@ -715,9 +741,14 @@ def run_portfolio_stress_test(
     target_symbol: Optional[str] = None,
     target_sector: Optional[str] = None,
     custom_shocks_pct: Optional[Dict[str, float]] = None,
+    visitor_session_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Run transparent educational stress test without mutating actual portfolio holdings or P&L."""
-    detail = get_portfolio_detail(db, portfolio_id)
+    detail = (
+        get_portfolio_detail(db, portfolio_id)
+        if visitor_session_id is None
+        else get_portfolio_detail(db, portfolio_id, visitor_session_id=visitor_session_id)
+    )
     if detail is None:
         return None
 

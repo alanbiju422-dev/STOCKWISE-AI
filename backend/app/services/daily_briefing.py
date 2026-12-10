@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import json
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.evidence import EvidenceClaim
@@ -26,7 +27,11 @@ from app.utils.constants import EDUCATIONAL_DISCLAIMER, STATUS_UNSUPPORTED, STAT
 from app.utils.datetime_utils import utc_iso as _utc_iso
 
 
-def generate_daily_briefing(db: Session, force_refresh: bool = False) -> Dict[str, Any]:
+def generate_daily_briefing(
+    db: Session,
+    force_refresh: bool = False,
+    visitor_session_id: Optional[str] = None,
+) -> Dict[str, Any]:
     """Generate and persist a Daily Market Briefing strictly from available real/verified data."""
     now = datetime.now(timezone.utc)
     briefing_date = now.strftime("%Y-%m-%d")
@@ -62,21 +67,18 @@ def generate_daily_briefing(db: Session, force_refresh: bool = False) -> Dict[st
                     }
                 )
 
-    # Important verified developments from DB
-    verified_claims = (
-        db.query(EvidenceClaim)
-        .filter(EvidenceClaim.verification_status == STATUS_VERIFIED)
-        .order_by(EvidenceClaim.submitted_at.desc())
-        .limit(5)
-        .all()
-    )
-    accepted_fw = (
-        db.query(FirewallDecision)
-        .filter(FirewallDecision.allowed_into_research.is_(True))
-        .order_by(FirewallDecision.created_at.desc())
-        .limit(5)
-        .all()
-    )
+    # Important verified developments from DB (strictly scoped to caller session; system briefings only read public rows)
+    vc_query = db.query(EvidenceClaim).filter(EvidenceClaim.verification_status == STATUS_VERIFIED)
+    fw_query = db.query(FirewallDecision).filter(FirewallDecision.allowed_into_research.is_(True))
+    if visitor_session_id is not None:
+        vc_query = vc_query.filter(EvidenceClaim.visitor_session_id == visitor_session_id)
+        fw_query = fw_query.filter(FirewallDecision.visitor_session_id == visitor_session_id)
+    else:
+        vc_query = vc_query.filter(EvidenceClaim.visitor_session_id.is_(None))
+        fw_query = fw_query.filter(FirewallDecision.visitor_session_id.is_(None))
+
+    verified_claims = vc_query.order_by(EvidenceClaim.submitted_at.desc()).limit(5).all()
+    accepted_fw = fw_query.order_by(FirewallDecision.created_at.desc()).limit(5).all()
     verified_developments: List[Dict[str, Any]] = [
         {
             "title": c.claim_text[:180],
@@ -99,21 +101,18 @@ def generate_daily_briefing(db: Session, force_refresh: bool = False) -> Dict[st
         for f in accepted_fw
     ]
 
-    # Suspicious / Quarantined / Unsupported rumours from DB
-    suspicious_claims = (
-        db.query(EvidenceClaim)
-        .filter(EvidenceClaim.verification_status == STATUS_UNSUPPORTED)
-        .order_by(EvidenceClaim.submitted_at.desc())
-        .limit(5)
-        .all()
-    )
-    blocked_fw = (
-        db.query(FirewallDecision)
-        .filter(FirewallDecision.action.in_(["QUARANTINE", "REJECT"]))
-        .order_by(FirewallDecision.created_at.desc())
-        .limit(5)
-        .all()
-    )
+    # Suspicious / Quarantined / Unsupported rumours from DB (strictly scoped to caller session)
+    sc_query = db.query(EvidenceClaim).filter(EvidenceClaim.verification_status == STATUS_UNSUPPORTED)
+    bfw_query = db.query(FirewallDecision).filter(FirewallDecision.action.in_(["QUARANTINE", "REJECT"]))
+    if visitor_session_id is not None:
+        sc_query = sc_query.filter(EvidenceClaim.visitor_session_id == visitor_session_id)
+        bfw_query = bfw_query.filter(FirewallDecision.visitor_session_id == visitor_session_id)
+    else:
+        sc_query = sc_query.filter(EvidenceClaim.visitor_session_id.is_(None))
+        bfw_query = bfw_query.filter(FirewallDecision.visitor_session_id.is_(None))
+
+    suspicious_claims = sc_query.order_by(EvidenceClaim.submitted_at.desc()).limit(5).all()
+    blocked_fw = bfw_query.order_by(FirewallDecision.created_at.desc()).limit(5).all()
     suspicious_rumours: List[Dict[str, Any]] = [
         {
             "title": (f.submitted_title or f.raw_content)[:180],
@@ -163,6 +162,8 @@ def generate_daily_briefing(db: Session, force_refresh: bool = False) -> Dict[st
             include_live_news=not news_payload.get("is_sample_fallback"),
             persist_history=False,
             prefetched_news_items=live_news_items if not news_payload.get("is_sample_fallback") else [],
+            include_ai_summary=False,
+            visitor_session_id=visitor_session_id,
         )
         research_highlights.append(
             {
@@ -184,6 +185,7 @@ def generate_daily_briefing(db: Session, force_refresh: bool = False) -> Dict[st
     )
 
     row = DailyBriefing(
+        visitor_session_id=visitor_session_id,
         briefing_date=briefing_date,
         generated_at=now,
         benchmark_snapshot_json=json.dumps(benchmark),
@@ -218,20 +220,34 @@ def serialize_briefing(row: DailyBriefing) -> Dict[str, Any]:
     }
 
 
-def get_latest_briefing(db: Session) -> Optional[Dict[str, Any]]:
-    row = (
-        db.query(DailyBriefing)
-        .order_by(DailyBriefing.generated_at.desc(), DailyBriefing.id.desc())
-        .first()
-    )
+def get_latest_briefing(
+    db: Session,
+    visitor_session_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    query = db.query(DailyBriefing)
+    if visitor_session_id is not None:
+        query = query.filter(
+            or_(
+                DailyBriefing.visitor_session_id == visitor_session_id,
+                DailyBriefing.visitor_session_id.is_(None),
+            )
+        )
+    row = query.order_by(DailyBriefing.generated_at.desc(), DailyBriefing.id.desc()).first()
     return serialize_briefing(row) if row else None
 
 
-def list_briefings(db: Session, limit: int = 10) -> List[Dict[str, Any]]:
-    rows = (
-        db.query(DailyBriefing)
-        .order_by(DailyBriefing.generated_at.desc(), DailyBriefing.id.desc())
-        .limit(limit)
-        .all()
-    )
+def list_briefings(
+    db: Session,
+    limit: int = 10,
+    visitor_session_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    query = db.query(DailyBriefing)
+    if visitor_session_id is not None:
+        query = query.filter(
+            or_(
+                DailyBriefing.visitor_session_id == visitor_session_id,
+                DailyBriefing.visitor_session_id.is_(None),
+            )
+        )
+    rows = query.order_by(DailyBriefing.generated_at.desc(), DailyBriefing.id.desc()).limit(limit).all()
     return [serialize_briefing(r) for r in rows]

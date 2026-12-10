@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import get_settings
 from app.database import DATABASE_ENGINE, init_db
+from app.utils.rate_limit import CURRENT_CLIENT_IP, resolve_client_ip
 from app.routes import (
     debate,
     evidence,
@@ -76,13 +77,48 @@ cors_kwargs = {
     "allow_origins": settings.safe_cors_origins,
     "allow_credentials": True,
     "allow_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    "allow_headers": ["Authorization", "Content-Type", "X-Stockwise-Token", "Accept"],
-    "expose_headers": ["Content-Disposition", "Retry-After"],
+    "allow_headers": [
+        "Authorization",
+        "Content-Type",
+        "X-Stockwise-Session",
+        "X-Stockwise-Admin-Token",
+        "X-Stockwise-Token",
+        "Accept",
+    ],
+    "expose_headers": ["Content-Disposition", "Retry-After", "X-Stockwise-Session"],
 }
 if settings.effective_cors_origin_regex:
     cors_kwargs["allow_origin_regex"] = settings.effective_cors_origin_regex
 
 app.add_middleware(CORSMiddleware, **cors_kwargs)
+
+
+@app.middleware("http")
+async def enforce_request_limits_and_client_context(request: Request, call_next):
+    """Bind verified client IP context for Gemini quota tracking and enforce HTTP payload size limits."""
+    runtime_settings = get_settings()
+    max_bytes = max(64 * 1024, int(runtime_settings.max_request_body_bytes))
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > max_bytes:
+                return JSONResponse(
+                    status_code=413,
+                    content={
+                        "detail": (
+                            f"Request payload exceeds the maximum allowed size "
+                            f"({max_bytes // (1024 * 1024)} MB)."
+                        )
+                    },
+                )
+        except ValueError:
+            pass
+
+    token = CURRENT_CLIENT_IP.set(resolve_client_ip(request))
+    try:
+        return await call_next(request)
+    finally:
+        CURRENT_CLIENT_IP.reset(token)
 
 
 @app.middleware("http")

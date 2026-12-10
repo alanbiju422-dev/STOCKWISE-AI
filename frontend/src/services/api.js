@@ -6,11 +6,12 @@
  * - Cloud deployment (Vercel): set VITE_API_BASE_URL to your Render backend origin
  *   (e.g. https://stockwise-ai-backend.onrender.com).
  *
- * Security & Access Control:
- * - Controlled demo tokens are stored ONLY in sessionStorage (`stockwise_demo_token`), never localStorage,
- *   never in URLs, and never logged.
- * - Automatically attaches `X-Stockwise-Token` header on all API requests and authenticated file downloads.
- * - Surfaces explicit 401 / 403 authentication errors and notifies the UI unlock modal.
+ * Public Access & Anonymous Session Isolation:
+ * - All visitor-facing features work anonymously without login, registration, or demo tokens.
+ * - Automatically maintains a browser-local high-entropy anonymous session ID (`X-Stockwise-Session`)
+ *   so each visitor's paper portfolios, reports, research history, and claims remain isolated from
+ *   other visitors across both same-origin and cross-origin deployments.
+ * - Surfaces HTTP 429 rate-limit cooldowns and free-tier cold starts cleanly.
  */
 
 const RAW_BASE = (import.meta.env.VITE_API_BASE_URL || '')
@@ -21,7 +22,7 @@ const RAW_BASE = (import.meta.env.VITE_API_BASE_URL || '')
 const API_PREFIX = RAW_BASE ? `${RAW_BASE}/api` : '/api';
 const DEFAULT_TIMEOUT_MS = 65000;
 const SLOW_REQUEST_THRESHOLD_MS = 4000;
-export const DEMO_TOKEN_STORAGE_KEY = 'stockwise_demo_token';
+export const VISITOR_SESSION_STORAGE_KEY = 'stockwise_visitor_session_id';
 
 export const API_CONFIG = {
   apiPrefix: API_PREFIX,
@@ -29,44 +30,57 @@ export const API_CONFIG = {
   isDev: Boolean(import.meta.env.DEV),
 };
 
-// Session-scoped controlled demo token helpers (never stored in localStorage or URLs)
-export function getDemoToken() {
+let memoryVisitorSessionId = '';
+
+function generateVisitorSessionId() {
   try {
-    return (typeof window !== 'undefined' && window.sessionStorage?.getItem(DEMO_TOKEN_STORAGE_KEY)) || '';
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `sw_${crypto.randomUUID().replace(/-/g, '')}`;
+    }
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(18);
+      crypto.getRandomValues(bytes);
+      return `sw_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+    }
   } catch {
-    return '';
+    // Fallback below if Web Crypto is unavailable
   }
+  return `sw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
 }
 
-export function hasDemoToken() {
-  return Boolean(getDemoToken().trim());
-}
-
-export function setDemoToken(token) {
-  const cleaned = String(token || '').trim();
+export function getVisitorSessionId() {
   try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      if (cleaned) {
-        window.sessionStorage.setItem(DEMO_TOKEN_STORAGE_KEY, cleaned);
-      } else {
-        window.sessionStorage.removeItem(DEMO_TOKEN_STORAGE_KEY);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const existing = (window.localStorage.getItem(VISITOR_SESSION_STORAGE_KEY) || '').trim();
+      if (/^[A-Za-z0-9_-]{16,64}$/.test(existing)) {
+        memoryVisitorSessionId = existing;
+        return existing;
       }
+      const created = memoryVisitorSessionId || generateVisitorSessionId();
+      window.localStorage.setItem(VISITOR_SESSION_STORAGE_KEY, created);
+      memoryVisitorSessionId = created;
+      return created;
+    }
+  } catch {
+    // Fallback to in-memory session ID when storage is blocked
+  }
+  if (!memoryVisitorSessionId) {
+    memoryVisitorSessionId = generateVisitorSessionId();
+  }
+  return memoryVisitorSessionId;
+}
+
+export function resetVisitorSessionId() {
+  const created = generateVisitorSessionId();
+  memoryVisitorSessionId = created;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(VISITOR_SESSION_STORAGE_KEY, created);
     }
   } catch {
     // Ignore storage restriction errors gracefully
   }
-  emitAuthState({
-    hasToken: Boolean(cleaned),
-    tokenValidated: Boolean(cleaned),
-    authErrorStatus: null,
-    authErrorMessage: null,
-    promptOpen: false,
-    authVersion: authState.authVersion + 1,
-  });
-}
-
-export function clearDemoToken() {
-  setDemoToken('');
+  return created;
 }
 
 // Lightweight pub/sub for backend connection / Render cold starts
@@ -101,83 +115,16 @@ export function getBackendConnectionState() {
   return connectionState;
 }
 
-// Lightweight pub/sub for controlled demo token authentication & 401/403 prompts
-const authListeners = new Set();
-let authState = {
-  hasToken: hasDemoToken(),
-  tokenValidated: false,
-  tokenRequired: null,
-  promptOpen: false,
-  authErrorStatus: null,
-  authErrorMessage: null,
-  authVersion: 0,
-};
-
-function emitAuthState(nextPatch) {
-  const storedToken = hasDemoToken();
-  authState = {
-    ...authState,
-    hasToken: storedToken,
-    tokenValidated: storedToken && authState.tokenValidated,
-    ...nextPatch,
-  };
-  authListeners.forEach((fn) => {
-    try {
-      fn(authState);
-    } catch {
-      // Ignore listener errors
-    }
-  });
-}
-
-export function subscribeAuthState(listener) {
-  authListeners.add(listener);
-  listener(getAuthState());
-  return () => {
-    authListeners.delete(listener);
-  };
-}
-
-export function getAuthState() {
-  const storedToken = hasDemoToken();
-  if (!storedToken && authState.hasToken) {
-    authState = { ...authState, hasToken: false, tokenValidated: false };
-  }
-  return { ...authState, hasToken: storedToken };
-}
-
-export function canAccessWorkspace() {
-  const current = getAuthState();
-  return current.tokenRequired === false || (current.tokenRequired === true && current.hasToken && current.tokenValidated);
-}
-
-export function setTokenRequired(required) {
-  const next = Boolean(required);
-  emitAuthState({ tokenRequired: next, tokenValidated: false });
-}
-
-export function openAuthTokenPrompt(message = null, status = null) {
-  emitAuthState({
-    promptOpen: true,
-    authErrorStatus: status ?? authState.authErrorStatus,
-    authErrorMessage: message ?? authState.authErrorMessage,
-  });
-}
-
-export function closeAuthTokenPrompt() {
-  emitAuthState({
-    promptOpen: false,
-  });
-}
-
 function buildApiError(
   message,
   {
     code,
     status = null,
     payload = null,
+    retryAfter = null,
     isBackendConnectionError = false,
     isTimeout = false,
+    isRateLimitError = false,
     isAuthError = false,
   }
 ) {
@@ -185,8 +132,10 @@ function buildApiError(
   err.code = code;
   err.status = status;
   err.payload = payload;
+  err.retryAfter = retryAfter;
   err.isBackendConnectionError = isBackendConnectionError;
   err.isTimeout = isTimeout;
+  err.isRateLimitError = isRateLimitError;
   err.isAuthError = isAuthError;
   return err;
 }
@@ -195,20 +144,18 @@ async function request(path, options = {}) {
   const {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     headers = {},
-    skipAuthEvent = false,
-    invalidateStoredTokenOn401 = true,
     rawResponse = false,
     ...fetchOptions
   } = options;
   const url = `${API_PREFIX}${path}`;
   const controller = new AbortController();
 
-  const demoToken = getDemoToken();
+  const visitorSessionId = getVisitorSessionId();
 
   // Only attach Content-Type when sending a request body to avoid unnecessary CORS preflights on GET requests
   const requestHeaders = {
     ...(fetchOptions.body ? { 'Content-Type': 'application/json' } : {}),
-    ...(demoToken ? { 'X-Stockwise-Token': demoToken } : {}),
+    ...(visitorSessionId ? { 'X-Stockwise-Session': visitorSessionId } : {}),
     ...headers,
   };
 
@@ -329,17 +276,19 @@ async function request(path, options = {}) {
           ? data.detail.map((d) => d.msg || JSON.stringify(d)).join('; ')
           : `Request failed with status ${response.status}`;
 
+    if (response.status === 429) {
+      const retryAfterRaw = response.headers.get('retry-after');
+      const retryAfter = retryAfterRaw ? Number.parseInt(retryAfterRaw, 10) : null;
+      throw buildApiError(detail, {
+        code: 'RATE_LIMITED',
+        status: 429,
+        payload: data,
+        retryAfter: Number.isFinite(retryAfter) ? retryAfter : null,
+        isRateLimitError: true,
+      });
+    }
+
     if (response.status === 401 || response.status === 403) {
-      if (!skipAuthEvent) {
-        if (response.status === 401 && invalidateStoredTokenOn401 && hasDemoToken()) {
-          clearDemoToken();
-        }
-        emitAuthState({
-          promptOpen: !skipAuthEvent,
-          authErrorStatus: response.status,
-          authErrorMessage: detail,
-        });
-      }
       throw buildApiError(detail, {
         code: response.status === 403 ? 'FORBIDDEN' : 'UNAUTHORIZED',
         status: response.status,
@@ -368,20 +317,6 @@ async function request(path, options = {}) {
 
 export const api = {
   getHealth: () => request('/health'),
-
-  verifyAccessToken: (candidateToken) => {
-    const cleaned = String(candidateToken || '').trim();
-    const storedTokenMatches = cleaned && cleaned === getDemoToken();
-    return request('/auth/verify', {
-      method: 'POST',
-      skipAuthEvent: true,
-      invalidateStoredTokenOn401: false,
-      headers: cleaned ? { 'X-Stockwise-Token': cleaned } : {},
-    }).then((result) => {
-      if (storedTokenMatches) emitAuthState({ tokenValidated: true });
-      return result;
-    });
-  },
 
   getMarketOverview: (refresh = false) =>
     request(`/stocks/overview?refresh=${refresh ? 'true' : 'false'}`),

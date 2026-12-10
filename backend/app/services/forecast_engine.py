@@ -95,6 +95,7 @@ def generate_four_week_forecast(
     prefetched_quote: Optional[Dict[str, Any]] = None,
     prefetched_fundamentals: Optional[Dict[str, Any]] = None,
     prefetched_stock_history: Optional[Dict[str, Any]] = None,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Generate and persist a transparent four-week NIFTY 50 outperformance forecast."""
     if symbol not in SUPPORTED_STOCKS:
@@ -301,6 +302,7 @@ def generate_four_week_forecast(
 
     if persist:
         rec = ForecastRecord(
+            visitor_session_id=visitor_session_id,
             stock_symbol=symbol,
             company_name=str(meta["company_name"]),
             benchmark_symbol=bench_symbol,
@@ -422,19 +424,24 @@ def serialize_forecast(rec: ForecastRecord) -> Dict[str, Any]:
     }
 
 
-def evaluate_due_forecasts(db: Session) -> int:
+def evaluate_due_forecasts(
+    db: Session,
+    visitor_session_id: Optional[str] = None,
+) -> int:
     """Evaluate any stored PENDING forecasts whose 28-day horizon has elapsed against the exact
     historical closing prices on evaluation_due_at (or next trading session for NSE holidays).
 
     Never substitutes today's live quote for a historical evaluation date.
     """
     now = _utc_now()
-    pending_rows = (
+    query = (
         db.query(ForecastRecord)
         .join(ForecastEvaluation)
         .filter(ForecastEvaluation.status == "PENDING")
-        .all()
     )
+    if visitor_session_id is not None:
+        query = query.filter(ForecastRecord.visitor_session_id == visitor_session_id)
+    pending_rows = query.all()
 
     evaluated_now = 0
     for rec in pending_rows:
@@ -506,9 +513,12 @@ def get_accountability_summary(
     db: Session,
     symbol: Optional[str] = None,
     limit: int = 30,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Return forecast accountability ledger; never displays accuracy % with fewer than 3 evaluated forecasts."""
     query = db.query(ForecastRecord)
+    if visitor_session_id is not None:
+        query = query.filter(ForecastRecord.visitor_session_id == visitor_session_id)
     if symbol:
         query = query.filter(ForecastRecord.stock_symbol == symbol.upper())
     rows = query.order_by(ForecastRecord.generated_at.desc(), ForecastRecord.id.desc()).limit(limit).all()

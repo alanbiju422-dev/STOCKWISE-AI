@@ -320,6 +320,7 @@ def run_advanced_verification(
     related_symbol: Optional[str] = None,
     persist: bool = True,
     prefer_reference_passage: bool = False,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run claim extraction, passage-level matching, 5-class classification, and quality scoring."""
     cleaned_text = submitted_text.strip()
@@ -594,6 +595,7 @@ def run_advanced_verification(
 
     if persist:
         row = VerificationSession(
+            visitor_session_id=visitor_session_id,
             submitted_text=cleaned_text,
             source_url=cleaned_url,
             source_title=source_title,
@@ -658,9 +660,16 @@ def serialize_verification_session(row: VerificationSession) -> Dict[str, Any]:
     }
 
 
-def list_verification_sessions(db: Session, limit: int = 30) -> List[Dict[str, Any]]:
+def list_verification_sessions(
+    db: Session,
+    limit: int = 30,
+    visitor_session_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    query = db.query(VerificationSession)
+    if visitor_session_id is not None:
+        query = query.filter(VerificationSession.visitor_session_id == visitor_session_id)
     rows = (
-        db.query(VerificationSession)
+        query
         .order_by(VerificationSession.created_at.desc(), VerificationSession.id.desc())
         .limit(limit)
         .all()

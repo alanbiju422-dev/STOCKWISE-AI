@@ -181,7 +181,9 @@ def test_b1_b2_real_shock_impacts_research_score_and_history_hydrates_firewall_d
 
 def test_b4_research_memory_computes_score_delta_for_debate_only_sessions(client, db_session):
     now = datetime.now(timezone.utc)
+    sess_id = "test_session_b4_memory_001"
     s1 = ResearchSession(
+        visitor_session_id=sess_id,
         stock_symbol="INFY.NS",
         company_name="Infosys",
         execution_mode="DETERMINISTIC_FALLBACK",
@@ -198,6 +200,7 @@ def test_b4_research_memory_computes_score_delta_for_debate_only_sessions(client
         created_at=now - timedelta(hours=2),
     )
     s2 = ResearchSession(
+        visitor_session_id=sess_id,
         stock_symbol="INFY.NS",
         company_name="Infosys",
         execution_mode="DETERMINISTIC_FALLBACK",
@@ -216,7 +219,7 @@ def test_b4_research_memory_computes_score_delta_for_debate_only_sessions(client
     db_session.add_all([s1, s2])
     db_session.commit()
 
-    mem = client.get("/api/memory/INFY.NS").json()
+    mem = client.get("/api/memory/INFY.NS", headers={"X-Stockwise-Session": sess_id}).json()
     comp = mem["comparison"]
     assert comp["has_comparison"] is True
     assert comp["previous_score"] == 0.12
@@ -452,8 +455,10 @@ def test_phase_d_insufficient_data_keeps_uncalibrated(client, monkeypatch):
 
 def test_phase_e_multi_agent_rebuttal_and_verification_session_integration(client, db_session, monkeypatch):
     _patch_basic_research(monkeypatch)
-    # Seed a verified VerificationSession for RELIANCE.NS
+    sess_id = "test_session_phase_e_001"
+    # Seed a verified VerificationSession for RELIANCE.NS owned by this visitor session
     vs = VerificationSession(
+        visitor_session_id=sess_id,
         submitted_text="Reliance Industries reported stable petrochemical refining margins in Q3.",
         source_url="https://www.ril.com/investors",
         publisher="www.ril.com",
@@ -465,7 +470,11 @@ def test_phase_e_multi_agent_rebuttal_and_verification_session_integration(clien
     db_session.add(vs)
     db_session.commit()
 
-    resp = client.post("/api/debate/RELIANCE.NS", json={"refresh": False})
+    resp = client.post(
+        "/api/debate/RELIANCE.NS",
+        json={"refresh": False},
+        headers={"X-Stockwise-Session": sess_id},
+    )
     assert resp.status_code == 201
     body = resp.json()
     assert "rebuttal_round_2" in body["bull_analyst"]["extra"]

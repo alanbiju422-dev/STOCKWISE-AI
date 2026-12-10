@@ -45,23 +45,32 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     news_api_key: str = ""
 
-    # API rate limiting (H6 / DEF-05 / AUDIT-003)
+    # API rate limiting & credit protection (H6 / DEF-05 / AUDIT-003 / Public Access)
     rate_limit_enabled: bool = True
     rate_limit_default_per_minute: int = 120
-    rate_limit_expensive_per_minute: int = 25
+    rate_limit_expensive_per_minute: int = 15
+    rate_limit_ai_per_minute: int = 6
+    rate_limit_gemini_per_minute: int = 4
+    rate_limit_gemini_global_per_minute: int = 30
+    rate_limit_gemini_daily_cap: int = 400
     rate_limit_auth_per_minute: int = 10
+    rate_limit_cooldown_seconds: int = 30
+    rate_limit_ai_cooldown_seconds: int = 60
     rate_limit_max_buckets: int = 10000
+    gemini_timeout_seconds: int = 12
+    max_request_body_bytes: int = 4 * 1024 * 1024  # 4 MB cap (accommodates 2 MB base64 PDF uploads)
     # Trust X-Forwarded-For ONLY when peer is in trusted_proxy_ips (default False for direct local runs)
     trust_proxy_headers: bool = False
     trusted_proxy_ips: str = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
     trusted_proxy_hops: int = 1
 
-    # Controlled demo access protection (H7 / DEF-01 / DEF-02)
-    # Modes:
-    # - "open_local": unrestricted local development / single-user demo (default)
-    # - "demo_token": requires X-Stockwise-Token or Bearer token matching DEMO_ACCESS_TOKEN
-    #                 on all protected workspace reads and all mutating/expensive endpoints
-    access_control_mode: str = "open_local"
+    # Access control policy:
+    # - "public" (default): All visitor-facing features are open anonymously with per-visitor session isolation;
+    #                       admin/internal endpoints (/api/jobs/*) remain protected by ADMIN_ACCESS_TOKEN.
+    # - "open_local": Alias for unrestricted local development.
+    # - "demo_token": Legacy controlled-demo recovery mode requiring DEMO_ACCESS_TOKEN on workspace routes.
+    access_control_mode: str = "public"
+    admin_access_token: str = ""
     demo_access_token: str = ""
 
     @property
@@ -109,10 +118,18 @@ class Settings(BaseSettings):
 
     @property
     def demo_token_enforced(self) -> bool:
-        return (
-            self.access_control_mode.strip().lower() == "demo_token"
-            or bool(self.demo_access_token and self.demo_access_token.strip())
-        )
+        """True ONLY when explicit legacy demo_token lockdown mode is selected."""
+        return self.access_control_mode.strip().lower() == "demo_token"
+
+    @property
+    def effective_admin_token(self) -> str:
+        """Admin token used for protected internal/admin endpoints (falls back to DEMO_ACCESS_TOKEN)."""
+        return (self.admin_access_token or "").strip() or (self.demo_access_token or "").strip()
+
+    @property
+    def admin_token_enforced(self) -> bool:
+        """Admin endpoints always require a token in production or whenever an admin/demo token is set."""
+        return self.is_production or bool(self.effective_admin_token)
 
     @staticmethod
     def _is_localhost_origin(origin: str) -> bool:
@@ -142,12 +159,12 @@ class Settings(BaseSettings):
                 warnings.append(
                     "CORS_ORIGINS contains only localhost origins in production; set CORS_ORIGINS to your deployed frontend origin."
                 )
-        if not self.demo_token_enforced:
+        if not self.effective_admin_token:
             warnings.append(
-                "Running in open_local mode in production without DEMO_ACCESS_TOKEN; "
-                "all visitors share demo portfolio and research history."
+                "ADMIN_ACCESS_TOKEN (or fallback DEMO_ACCESS_TOKEN) is empty in production; "
+                "admin/internal endpoints (/api/jobs/*) will fail closed with HTTP 503 until configured."
             )
-        if self.access_control_mode.strip().lower() == "demo_token" and not self.demo_access_token.strip():
+        if self.demo_token_enforced and not self.demo_access_token.strip():
             warnings.append("ACCESS_CONTROL_MODE=demo_token is set but DEMO_ACCESS_TOKEN is empty.")
         if self.trust_proxy_headers and self.trusted_proxy_hops < 1:
             warnings.append("TRUSTED_PROXY_HOPS must be >= 1 when TRUST_PROXY_HEADERS=true.")

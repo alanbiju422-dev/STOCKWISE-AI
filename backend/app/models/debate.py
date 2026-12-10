@@ -18,6 +18,7 @@ class ResearchSession(Base):
     __tablename__ = "research_sessions"
 
     id = Column(Integer, primary_key=True, index=True)
+    visitor_session_id = Column(String(64), nullable=True, index=True)
     stock_symbol = Column(String(32), nullable=False, index=True)
     company_name = Column(String(120), nullable=False)
     execution_mode = Column(String(40), nullable=False, default="DETERMINISTIC_FALLBACK")

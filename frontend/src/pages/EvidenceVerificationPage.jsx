@@ -14,7 +14,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import { api, canAccessWorkspace, subscribeAuthState } from '../services/api';
+import { api } from '../services/api';
 import {
   SUPPORTED_STOCK_LIST,
   formatTimestamp,
@@ -36,7 +36,6 @@ const STATUS_FILTERS = [
 ];
 
 export function EvidenceVerificationPage() {
-  const [workspaceAccess, setWorkspaceAccess] = useState(canAccessWorkspace());
   const location = useLocation();
   const [activeTab, setActiveTab] = useState('passages'); // 'passages' | 'firewall' | 'verify' | 'manipulation'
   const tabOrder = ['passages', 'firewall', 'verify', 'manipulation'];
@@ -76,8 +75,6 @@ export function EvidenceVerificationPage() {
   const [demoCases, setDemoCases] = useState([]);
   const [demosLoading, setDemosLoading] = useState(true);
 
-  useEffect(() => subscribeAuthState(() => setWorkspaceAccess(canAccessWorkspace())), []);
-
   // Pre-fill when navigated from News Feed or another view
   useEffect(() => {
     const incoming = location.state;
@@ -92,15 +89,6 @@ export function EvidenceVerificationPage() {
   const loadClaims = useCallback(async (filterVal = statusFilter) => {
     setClaimsLoading(true);
     setClaimsError(null);
-    if (!workspaceAccess) {
-      setClaims([]);
-      setClaimsError(Object.assign(new Error('Unlock the controlled demo workspace to view saved verification records.'), {
-        status: 401,
-        isAuthError: true,
-      }));
-      setClaimsLoading(false);
-      return;
-    }
     try {
       const rows = await api.getEvidenceClaims(filterVal, 50);
       setClaims(Array.isArray(rows) ? rows : []);
@@ -109,7 +97,7 @@ export function EvidenceVerificationPage() {
     } finally {
       setClaimsLoading(false);
     }
-  }, [statusFilter, workspaceAccess]);
+  }, [statusFilter]);
 
   useEffect(() => {
     loadClaims(statusFilter);

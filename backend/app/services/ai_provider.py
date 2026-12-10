@@ -11,6 +11,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import get_settings
+from app.utils.rate_limit import try_consume_gemini_quota
 
 
 class AIProviderError(RuntimeError):
@@ -82,6 +83,9 @@ class GeminiProvider:
 
     def generate(self, request: AITextRequest) -> AITextResponse:
         validated = AITextRequest.model_validate(request)
+        allowed, quota_reason = try_consume_gemini_quota()
+        if not allowed:
+            raise AIProviderError(quota_reason)
         endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:generateContent"
         generation_config = {
             "temperature": validated.temperature,
@@ -136,5 +140,5 @@ def get_configured_ai_provider() -> Optional[AIProvider]:
     return GeminiProvider(
         api_key=settings.gemini_api_key,
         model=settings.gemini_model,
-        timeout_seconds=settings.http_timeout_seconds,
+        timeout_seconds=max(4.0, float(settings.gemini_timeout_seconds)),
     )

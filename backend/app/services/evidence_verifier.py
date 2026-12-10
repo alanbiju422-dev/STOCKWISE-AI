@@ -325,6 +325,7 @@ def verify_and_store_claim(
     claim_text: str,
     source_url: Optional[str] = None,
     related_symbol: Optional[str] = None,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run deterministic Phase 1 verification on a claim, persist result & history, and return full report."""
     original_claim = claim_text.strip()
@@ -504,6 +505,7 @@ def verify_and_store_claim(
 
     # Persist claim and audit history in SQLite
     claim_row = EvidenceClaim(
+        visitor_session_id=visitor_session_id,
         claim_text=original_claim,
         source_url=original_url,
         related_symbol=resolved_symbol,
@@ -595,17 +597,27 @@ def list_evidence_claims(
     db: Session,
     status_filter: Optional[str] = None,
     limit: int = 50,
+    visitor_session_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     query = db.query(EvidenceClaim)
+    if visitor_session_id is not None:
+        query = query.filter(EvidenceClaim.visitor_session_id == visitor_session_id)
     if status_filter:
         query = query.filter(EvidenceClaim.verification_status == status_filter)
     rows = query.order_by(EvidenceClaim.submitted_at.desc(), EvidenceClaim.id.desc()).limit(limit).all()
     return [serialize_claim_record(r) for r in rows]
 
 
-def list_verification_history(db: Session, limit: int = 50) -> List[Dict[str, Any]]:
+def list_verification_history(
+    db: Session,
+    limit: int = 50,
+    visitor_session_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    query = db.query(VerificationHistory).join(EvidenceClaim, VerificationHistory.claim_id == EvidenceClaim.id)
+    if visitor_session_id is not None:
+        query = query.filter(EvidenceClaim.visitor_session_id == visitor_session_id)
     rows = (
-        db.query(VerificationHistory)
+        query
         .order_by(VerificationHistory.timestamp.desc(), VerificationHistory.id.desc())
         .limit(limit)
         .all()
@@ -632,15 +644,16 @@ def list_verification_history(db: Session, limit: int = 50) -> List[Dict[str, An
     return items
 
 
-def get_verified_claims_for_symbol(db: Session, symbol: str) -> List[EvidenceClaim]:
+def get_verified_claims_for_symbol(
+    db: Session,
+    symbol: str,
+    visitor_session_id: Optional[str] = None,
+) -> List[EvidenceClaim]:
     """Return ONLY claims that achieved VERIFIED status for a specific stock symbol."""
-    return (
-        db.query(EvidenceClaim)
-        .filter(
-            EvidenceClaim.related_symbol == symbol,
-            EvidenceClaim.verification_status == STATUS_VERIFIED,
-        )
-        .order_by(EvidenceClaim.submitted_at.desc())
-        .limit(20)
-        .all()
+    query = db.query(EvidenceClaim).filter(
+        EvidenceClaim.related_symbol == symbol,
+        EvidenceClaim.verification_status == STATUS_VERIFIED,
     )
+    if visitor_session_id is not None:
+        query = query.filter(EvidenceClaim.visitor_session_id == visitor_session_id)
+    return query.order_by(EvidenceClaim.submitted_at.desc()).limit(20).all()

@@ -28,6 +28,7 @@ from app.utils.access_control import require_mutation_access, require_workspace_
 from app.utils.constants import SUPPORTED_STOCKS
 from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
 from app.utils.security import validate_stock_symbol
+from app.utils.visitor_session import get_visitor_session_id
 
 router = APIRouter(prefix="/forecast", tags=["Forecasting & Accountability"])
 
@@ -101,16 +102,22 @@ def _execute_background_backtest(lookback: str, force_refresh: bool) -> None:
 def fetch_accountability_ledger(
     symbol: Optional[str] = Query(default=None),
     limit: int = Query(default=30, ge=1, le=100),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> AccountabilitySummaryResponse:
-    """Return stored forecasts and evaluation accountability metrics (withheld if < 3 evaluated)."""
+    """Return stored forecasts and evaluation accountability metrics owned by the calling visitor."""
     normalized = validate_stock_symbol(symbol) if symbol else None
     if normalized and normalized not in SUPPORTED_STOCKS:
         raise HTTPException(
             status_code=404,
             detail=f"Unsupported symbol '{symbol}'. Supported: {', '.join(SUPPORTED_STOCKS.keys())}.",
         )
-    payload = get_accountability_summary(db=db, symbol=normalized, limit=limit)
+    payload = get_accountability_summary(
+        db=db,
+        symbol=normalized,
+        limit=limit,
+        visitor_session_id=visitor_session_id,
+    )
     return AccountabilitySummaryResponse(**payload)
 
 
@@ -213,10 +220,13 @@ def trigger_walk_forward_backtest(
     "/evaluate-due",
     dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
-def trigger_due_forecast_evaluation(db: Session = Depends(get_db)) -> Dict[str, object]:
-    """Evaluate any pending stored forecasts whose four-week horizon has elapsed using exact due-date historical closes."""
-    evaluated_count = evaluate_due_forecasts(db=db)
-    summary = get_accountability_summary(db=db, limit=30)
+def trigger_due_forecast_evaluation(
+    visitor_session_id: str = Depends(get_visitor_session_id),
+    db: Session = Depends(get_db),
+) -> Dict[str, object]:
+    """Evaluate any pending stored forecasts owned by the calling visitor whose four-week horizon has elapsed."""
+    evaluated_count = evaluate_due_forecasts(db=db, visitor_session_id=visitor_session_id)
+    summary = get_accountability_summary(db=db, limit=30, visitor_session_id=visitor_session_id)
     return {
         "newly_evaluated": evaluated_count,
         "summary": summary,
@@ -232,14 +242,21 @@ def trigger_due_forecast_evaluation(db: Session = Depends(get_db)) -> Dict[str, 
 def create_four_week_forecast(
     symbol: str,
     refresh: bool = Query(default=False),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> ForecastResponse:
-    """Generate and persist a four-week NIFTY 50 outperformance forecast (honestly labeled calibrated or uncalibrated)."""
+    """Generate and persist a four-week NIFTY 50 outperformance forecast scoped to the calling visitor."""
     normalized = validate_stock_symbol(symbol)
     if normalized not in SUPPORTED_STOCKS:
         raise HTTPException(
             status_code=404,
             detail=f"Unsupported symbol '{symbol}'. Supported: {', '.join(SUPPORTED_STOCKS.keys())}.",
         )
-    payload = generate_four_week_forecast(db=db, symbol=normalized, force_refresh=refresh, persist=True)
+    payload = generate_four_week_forecast(
+        db=db,
+        symbol=normalized,
+        force_refresh=refresh,
+        persist=True,
+        visitor_session_id=visitor_session_id,
+    )
     return ForecastResponse(**payload)

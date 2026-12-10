@@ -8,15 +8,14 @@ import { FirewallAndIntegrityPanel } from '../components/FirewallAndIntegrityPan
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { DebatePage } from '../pages/DebatePage';
 import { EvidenceVerificationPage } from '../pages/EvidenceVerificationPage';
-import { api, clearDemoToken, closeAuthTokenPrompt } from '../services/api';
+import { api, resetVisitorSessionId } from '../services/api';
 
 beforeEach(() => {
   vi.restoreAllMocks();
-  closeAuthTokenPrompt();
-  clearDemoToken();
+  resetVisitorSessionId();
   vi.spyOn(api, 'getHealth').mockResolvedValue({
     status: 'ok',
-    access_control: { token_required: false },
+    access_control: { mode: 'public', public_access: true, token_required: false },
   });
 });
 
@@ -59,7 +58,7 @@ describe('Phase 3.0 frontend reliability and keyboard access', () => {
     await waitFor(() => expect(api.getHealth).toHaveBeenCalledOnce());
   });
 
-  it('traps focus in the access dialog and restores focus to its opener', async () => {
+  it('omits demo-token buttons and dialogs in public access layout', async () => {
     render(
       <MemoryRouter>
         <DashboardLayout theme="light" toggleTheme={() => {}}>
@@ -68,20 +67,9 @@ describe('Phase 3.0 frontend reliability and keyboard access', () => {
       </MemoryRouter>
     );
 
-    const opener = screen.getByRole('button', { name: 'Manage demo access token' });
-    opener.focus();
-    fireEvent.click(opener);
-    const dialog = await screen.findByRole('dialog');
-    const closeButton = within(dialog).getByRole('button', { name: 'Close access token dialog' });
-    const submitButton = within(dialog).getByRole('button', { name: 'Verify & Unlock' });
-
-    expect(document.activeElement).toBe(closeButton);
-    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
-    expect(document.activeElement).toBe(submitButton);
-
-    fireEvent.keyDown(window, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(document.activeElement).toBe(opener);
+    await waitFor(() => expect(api.getHealth).toHaveBeenCalledOnce());
+    expect(screen.queryByRole('button', { name: /Manage demo access token/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('supports keyboard navigation and submits an evidence claim through the verifier', async () => {

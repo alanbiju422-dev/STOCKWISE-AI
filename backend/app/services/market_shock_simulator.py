@@ -95,8 +95,19 @@ def list_predefined_scenarios() -> List[Dict[str, Any]]:
     ]
 
 
-def _extract_stock_snapshot(db: Session, symbol: str) -> Dict[str, Any]:
-    res = run_stock_research(symbol=symbol, db=db, force_refresh=False, persist_history=False)
+def _extract_stock_snapshot(
+    db: Session,
+    symbol: str,
+    visitor_session_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    res = run_stock_research(
+        symbol=symbol,
+        db=db,
+        force_refresh=False,
+        persist_history=False,
+        include_ai_summary=False,
+        visitor_session_id=visitor_session_id,
+    )
     return {
         "symbol": symbol,
         "company_name": res["company_name"],
@@ -117,6 +128,7 @@ def run_market_shock_simulation(
     event_text: Optional[str] = None,
     source_url: Optional[str] = None,
     affected_symbols: Optional[List[str]] = None,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Execute live backend Market Shock pipeline: firewall -> verify -> decide -> optional research rerun."""
     is_demo = False
@@ -159,7 +171,7 @@ def run_market_shock_simulation(
     primary_symbol = resolved_symbols[0]
 
     # Step 1: Capture genuine BEFORE snapshot of affected stock(s)
-    before_snapshot = {sym: _extract_stock_snapshot(db, sym) for sym in resolved_symbols}
+    before_snapshot = {sym: _extract_stock_snapshot(db, sym, visitor_session_id=visitor_session_id) for sym in resolved_symbols}
 
     # Step 2: Run the actual Central Information Firewall + SHA-256 integrity recording
     fw_decision = evaluate_firewall_submission(
@@ -173,6 +185,7 @@ def run_market_shock_simulation(
         reference_passage=ref_passage,
         run_live_verification=True,
         prefer_reference_passage=bool(is_demo and ref_passage),
+        visitor_session_id=visitor_session_id,
     )
 
     # Step 3: Re-run affected research analysis ONLY if firewall returned ACCEPT
@@ -184,7 +197,7 @@ def run_market_shock_simulation(
         delta_notes: List[str] = []
         for sym in resolved_symbols:
             before_s = before_snapshot.get(sym) or {}
-            fresh = _extract_stock_snapshot(db, sym)
+            fresh = _extract_stock_snapshot(db, sym, visitor_session_id=visitor_session_id)
 
             b_score = before_s.get("overall_score")
             a_score = fresh.get("overall_score")
@@ -262,6 +275,7 @@ def run_market_shock_simulation(
 
     now = datetime.now(timezone.utc)
     shock_row = MarketShockEvent(
+        visitor_session_id=visitor_session_id,
         scenario_key=scenario_key if is_demo else None,
         is_predefined_demo=is_demo,
         shock_category=resolved_category,
@@ -314,9 +328,16 @@ def serialize_shock_event(
     }
 
 
-def list_shock_events(db: Session, limit: int = 25) -> List[Dict[str, Any]]:
+def list_shock_events(
+    db: Session,
+    limit: int = 25,
+    visitor_session_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    query = db.query(MarketShockEvent)
+    if visitor_session_id is not None:
+        query = query.filter(MarketShockEvent.visitor_session_id == visitor_session_id)
     rows = (
-        db.query(MarketShockEvent)
+        query
         .order_by(MarketShockEvent.created_at.desc(), MarketShockEvent.id.desc())
         .limit(limit)
         .all()

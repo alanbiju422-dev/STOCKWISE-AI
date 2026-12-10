@@ -13,9 +13,9 @@ from app.database import (
     get_db,
     get_last_db_init_error,
 )
-from app.utils.access_control import require_workspace_access
+from app.utils.access_control import require_admin_access
 from app.utils.constants import BENCHMARK_INDEX, EDUCATIONAL_DISCLAIMER, SUPPORTED_STOCKS
-from app.utils.rate_limit import rate_limit_auth
+from app.utils.rate_limit import get_rate_limit_summary, rate_limit_auth
 
 router = APIRouter(tags=["Health & Access Control"])
 
@@ -41,9 +41,13 @@ def health_check(db: Session = Depends(get_db)) -> Dict[str, Any]:
         "benchmark": BENCHMARK_INDEX["symbol"],
         "access_control": {
             "mode": settings.access_control_mode,
+            "public_access": not settings.demo_token_enforced,
             "token_required": settings.demo_token_enforced,
-            "token_configured": bool(settings.demo_access_token.strip()),
+            "token_configured": bool(settings.effective_admin_token),
+            "admin_protected": settings.admin_token_enforced,
+            "visitor_session_isolation": True,
         },
+        "rate_limits": get_rate_limit_summary(),
         "integrations": {
             "market_data": "yfinance (public)",
             "gemini_ai_summary": "configured" if settings.gemini_configured else "optional_not_configured",
@@ -59,13 +63,14 @@ def health_check(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 @router.post(
     "/auth/verify",
-    dependencies=[Depends(rate_limit_auth), Depends(require_workspace_access)],
+    dependencies=[Depends(rate_limit_auth), Depends(require_admin_access)],
 )
-def verify_demo_access() -> Dict[str, Any]:
-    """Validate the supplied controlled demo access token (returns 200 when authorized, 401 otherwise)."""
+def verify_admin_access() -> Dict[str, Any]:
+    """Validate administrative credentials for protected internal endpoints (200 if authorized, 401 otherwise)."""
     settings = get_settings()
     return {
         "authenticated": True,
         "mode": settings.access_control_mode,
+        "admin_protected": settings.admin_token_enforced,
         "token_required": settings.demo_token_enforced,
     }

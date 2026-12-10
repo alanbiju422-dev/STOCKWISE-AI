@@ -18,6 +18,7 @@ class MarketShockEvent(Base):
     __tablename__ = "market_shock_events"
 
     id = Column(Integer, primary_key=True, index=True)
+    visitor_session_id = Column(String(64), nullable=True, index=True)
     scenario_key = Column(String(64), nullable=True, index=True)
     is_predefined_demo = Column(Boolean, nullable=False, default=False)
     shock_category = Column(String(40), nullable=False, index=True)

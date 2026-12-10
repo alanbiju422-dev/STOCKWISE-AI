@@ -10,7 +10,7 @@ An evidence-first Indian equity research, claim verification, walk-forward calib
 [![SQLAlchemy 2.0 + Alembic](https://img.shields.io/badge/Database-SQLite%20%2F%20PostgreSQL-336791?logo=postgresql&logoColor=white)](https://www.sqlalchemy.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
 
-> **Executive Summary for Evaluators:** Retail financial tools either display unverified headlines without provenance or generate confident LLM summaries that hallucinate citations and hide missing inputs. **STOCKWISE AI** separates **raw NSE market facts** (`yfinance` + Google News India RSS), **SSRF-hardened claim & PDF verification** (TF-IDF passage matching + Information Firewall + SHA-256 hashing), **deterministic quantitative scoring and walk-forward calibrated forecasting** (`S = 0.35F + 0.25N + 0.40M`, canonical 126-bar `tech_v3_rolling126` features, pure-NumPy Platt & PAVA Isotonic calibration), **structured adversarial debate** (Bull, Bear, Risk, Round 2 Rebuttal, Chief Judge), and **optional, faithfulness-guarded Google Gemini commentary**. Every core feature works deterministically without an API key, backed by **54 `/api/*` FastAPI operations**, **20 SQLAlchemy ORM tables** (`3` Alembic migrations), **12 lazy-loaded React views**, and **109 locally verified automated tests** (`81` hermetic backend pytest + `26` Vitest + `2` headless Chrome Playwright E2E, plus `2` opt-in live `yfinance`/RSS/Gemini integration tests).
+> **Executive Summary for Evaluators:** Retail financial tools either display unverified headlines without provenance or generate confident LLM summaries that hallucinate citations and hide missing inputs. **STOCKWISE AI** separates **raw NSE market facts** (`yfinance` + Google News India RSS), **SSRF-hardened claim & PDF verification** (TF-IDF passage matching + Information Firewall + SHA-256 hashing), **deterministic quantitative scoring and walk-forward calibrated forecasting** (`S = 0.35F + 0.25N + 0.40M`, canonical 126-bar `tech_v3_rolling126` features, pure-NumPy Platt & PAVA Isotonic calibration), **structured adversarial debate** (Bull, Bear, Risk, Round 2 Rebuttal, Chief Judge), and **optional, faithfulness-guarded Google Gemini commentary**. All visitor-facing features are **publicly accessible without login or demo tokens** with automatic per-visitor session isolation (`X-Stockwise-Session`) and strict AI/Gemini credit rate limits + cooldowns, backed by **54 `/api/*` FastAPI operations**, **20 SQLAlchemy ORM tables** (`4` Alembic migrations), and **12 lazy-loaded React views**.
 
 ### Evaluator Quick-Reference Matrix (12 Assessment Dimensions -> Repo Evidence)
 
@@ -91,12 +91,12 @@ Every diagram below maps directly to actual modules in [`backend/app/`](backend/
 ```mermaid
 flowchart TD
     Browser["User Browser (React 18 + Vite 8 SPA)"]
-    Browser -->|"REST JSON + X-Stockwise-Token"| FastAPI["FastAPI Backend (backend/app/main.py)"]
+    Browser -->|"REST JSON + X-Stockwise-Session"| FastAPI["FastAPI Backend (backend/app/main.py)"]
 
     subgraph SecurityLayer["Middleware & Access Control"]
-        CORS["Strict Non-Wildcard CORS + Security Headers"]
-        RateLimit["Sliding-Window Rate Limiter (rate_limit.py)"]
-        Auth["Demo Token Guard (access_control.py)"]
+        CORS["Strict Non-Wildcard CORS + Security Headers + 4 MB Body Cap"]
+        RateLimit["Tiered Rate Limiter + Cooldowns + Gemini Credit Cap (rate_limit.py)"]
+        Auth["Anonymous Visitor Session Isolation + Admin Guard (visitor_session.py, access_control.py)"]
     end
 
     FastAPI --> SecurityLayer
@@ -357,21 +357,21 @@ STOCKWISE AI intentionally restricts LLM usage to narrative synthesis where natu
 
 Verified directly from FastAPI's generated OpenAPI schema (`app.openapi()`): **11 routers** exposing **54 `/api/*` operations** (plus `GET /` root metadata = **55 total HTTP operations** across 53 paths).
 
-| Router (`backend/app/routes/`) | Operations | Key Endpoints | Access Policy (`demo_token` mode) |
-|---|---:|---|---|
-| `health.py` | 2 | `GET /api/health`, `POST /api/auth/verify` | Public health; auth check rate-limited (`10/min`) |
-| `stocks.py` | 5 | `GET /api/stocks`, `/overview`, `/{symbol}`, `/{symbol}/history`, `/{symbol}/risk` | **Public** (read-only NSE feeds) |
-| `news.py` | 1 | `GET /api/news` | **Public** (RSS / optional NewsAPI / `SAMPLE DATA`) |
-| `research.py` | 2 | `GET /api/research/{symbol}`, `GET /api/research/history` | `persist=false` public (excludes workspace & Gemini); `persist=true` & history **Protected** |
-| `evidence.py` | 5 | `POST /api/evidence/verify`, `GET /claims`, `/claims/{id}`, `/history`, `/manipulation-demos` | `/manipulation-demos` **Public**; 4 workspace/verify routes **Protected** |
-| `firewall.py` | 7 | `POST /api/firewall/verify-passages`, `/inspect`, `/inspect-document`, `/inspect-pdf`, `GET /decisions`, `/documents`, `/verification-sessions` | **All 7 Protected** |
-| `debate.py` | 3 | `POST /api/debate/{symbol}`, `GET /api/debate/sessions`, `/sessions/{id}` | **All 3 Protected** |
-| `forecast.py` | 7 | `POST /api/forecast/{symbol}`, `/backtest`, `/backtest/async`, `/evaluate-due`, `GET /backtest/status`, `/calibration`, `/accountability` | **All 7 Protected** |
-| `shock.py` | 3 | `GET /api/shock/scenarios`, `POST /api/shock/simulate`, `GET /api/shock/history` | `/scenarios` **Public**; simulate & history **Protected** |
-| `portfolio.py` | 9 | `GET/POST /api/portfolio`, `GET/DELETE /{id}`, `POST /{id}/holdings`, `POST /{id}/sell`, `DELETE /{id}/holdings/{hid}`, `PUT /{id}/limits`, `POST /{id}/stress-test` | **All 9 Protected** |
-| `intelligence.py` | 10 | `POST/GET /api/reports*`, `GET /api/reports/detail/{id}/export`, `GET /api/memory/{symbol}`, `POST/GET /api/briefing/*`, `POST/GET /api/jobs/*` | **All 10 Protected** |
+| Router (`backend/app/routes/`) | Operations | Key Endpoints | Access Policy (`ACCESS_CONTROL_MODE=public`) | Rate-Limit Bucket |
+|---|---:|---|---|---|
+| `health.py` | 2 | `GET /api/health`, `POST /api/auth/verify` | Health **Public**; `/auth/verify` **Admin-Protected** | Default / Auth (`10/min + 60s`) |
+| `stocks.py` | 5 | `GET /api/stocks`, `/overview`, `/{symbol}`, `/{symbol}/history`, `/{symbol}/risk` | **Public** (read-only NSE feeds) | Default (`120/min`) |
+| `news.py` | 1 | `GET /api/news` | **Public** (RSS / optional NewsAPI / `SAMPLE DATA`) | Default (`120/min`) |
+| `research.py` | 2 | `GET /api/research/{symbol}`, `GET /api/research/history` | **Public (Visitor-Session Isolated)** | AI (`6/min + 60s`) / Default |
+| `evidence.py` | 5 | `POST /api/evidence/verify`, `GET /claims`, `/claims/{id}`, `/history`, `/manipulation-demos` | **Public (Visitor-Session Isolated)** | Expensive (`15/min + 30s`) / Default |
+| `firewall.py` | 7 | `POST /api/firewall/verify-passages`, `/inspect`, `/inspect-document`, `/inspect-pdf`, `GET /decisions`, `/documents`, `/verification-sessions` | **Public (Visitor-Session Isolated)** | Expensive (`15/min + 30s`) / Default |
+| `debate.py` | 3 | `POST /api/debate/{symbol}`, `GET /api/debate/sessions`, `/sessions/{id}` | **Public (Visitor-Session Isolated)** | AI (`6/min + 60s`) / Default |
+| `forecast.py` | 7 | `POST /api/forecast/{symbol}`, `/backtest`, `/backtest/async`, `/evaluate-due`, `GET /backtest/status`, `/calibration`, `/accountability` | **Public (Visitor-Session Isolated)** | Expensive (`15/min + 30s`) / Default |
+| `shock.py` | 3 | `GET /api/shock/scenarios`, `POST /api/shock/simulate`, `GET /api/shock/history` | **Public (Visitor-Session Isolated)** | Expensive (`15/min + 30s`) / Default |
+| `portfolio.py` | 9 | `GET/POST /api/portfolio`, `GET/DELETE /{id}`, `POST /{id}/holdings`, `POST /{id}/sell`, `DELETE /{id}/holdings/{hid}`, `PUT /{id}/limits`, `POST /{id}/stress-test` | **Public (Visitor-Session Isolated)** | Default / Expensive (`stress-test`) |
+| `intelligence.py` | 10 | `POST/GET /api/reports*`, `/export`, `GET /api/memory/{symbol}`, `POST/GET /api/briefing/*`, `POST/GET /api/jobs/*` | Reports/Memory/Briefing **Public (Isolated)**; `/api/jobs/*` **Admin-Protected** | AI (`reports/{symbol}`) / Expensive / Default |
 
-**Summary:** `10` public read endpoints, `1` auth verification endpoint, and `43` protected workspace/mutation endpoints. Local development defaults to `ACCESS_CONTROL_MODE=open_local` for zero-friction evaluation; cloud deployments enforce `ACCESS_CONTROL_MODE=demo_token`.
+**Summary:** `51` visitor-facing `/api/*` operations are publicly accessible without login or demo tokens (with automatic anonymous `X-Stockwise-Session` isolation), while `3` administrative/internal operations (`POST /api/jobs/run`, `GET /api/jobs/history`, `POST /api/auth/verify`) remain protected by `ADMIN_ACCESS_TOKEN`.
 
 ---
 
@@ -382,6 +382,7 @@ STOCKWISE AI uses **SQLAlchemy 2.0** with dual **SQLite** (local default, `PRAGM
 - [`0001_stockwise_complete_schema.py`](backend/alembic/versions/0001_stockwise_complete_schema.py) — Baseline 20-table relational schema and indexes.
 - [`0002_legacy_fk_hardening.py`](backend/alembic/versions/0002_legacy_fk_hardening.py) — Foreign-key integrity hardening and legacy table alignment.
 - [`0003_widen_verification_columns.py`](backend/alembic/versions/0003_widen_verification_columns.py) — Widened verification status/domain columns plus explicit data-loss downgrade guard (`test_migration_downgrade_guard.py`).
+- [`0004_visitor_session_isolation.py`](backend/alembic/versions/0004_visitor_session_isolation.py) — Additive, non-destructive `visitor_session_id VARCHAR(64)` column + index across 11 visitor-owned tables (`paper_portfolios`, `research_reports`, `daily_briefings`, `research_history`, `research_sessions`, `evidence_claims`, `verification_sessions`, `firewall_decisions`, `document_integrity_records`, `market_shock_events`, `forecasts`), preserving all existing PostgreSQL rows.
 
 ### Complete 20-Table ORM Schema (Verified from `Base.metadata.tables`)
 
@@ -414,9 +415,9 @@ Every API response and UI badge uses explicit transparency states: `LIVE`, `CACH
 ## 9. Security, SSRF Defense & Privacy Boundaries
 
 - **Fail-Closed SSRF Protection ([`backend/app/utils/security.py`](backend/app/utils/security.py)):** Validates schemes (`http`/`https`), resolves DNS, blocks loopback, RFC1918 private networks, link-local, multicast, CGNAT (`100.64.0.0/10`), IPv4-mapped IPv6, and NAT64 (`64:ff9b::/96`), and pins resolved IPs inside `httpcore`'s network backend. If `httpx`/`httpcore` internals do not expose the pinning hook, `build_ssrf_safe_httpx_client()` closes the transport and raises `RuntimeError` (fail closed).
-- **Controlled Demo Access ([`backend/app/utils/access_control.py`](backend/app/utils/access_control.py)):** `ACCESS_CONTROL_MODE=demo_token` validates `X-Stockwise-Token` or `Authorization: Bearer` using constant-time `hmac.compare_digest` (failing closed with `503` if `DEMO_ACCESS_TOKEN` is unset). Frontend stores the token only in tab-scoped `sessionStorage` (never URLs or `localStorage`).
-- **Parser & File Upload Guards:** `defusedxml` with `1 MB` body cap for RSS; `pypdf` with `2 MB` size limit, `30`-page cap, encryption/malformed rejection, and filename traversal sanitization; safe external URL validation (`safeExternalUrl`) on the frontend.
-- **Transport, CORS & Rate Limiting:** Non-wildcard CORS (`allow_credentials=True` never paired with `*`), HSTS + CSP + `X-Frame-Options: DENY` + `X-Content-Type-Options: nosniff` headers (`main.py` & `frontend/vercel.json`), and per-IP sliding-window rate limits (`120`/min default, `25`/min expensive, `10`/min auth) with trusted-proxy header validation (`TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_IPS`, `TRUSTED_PROXY_HOPS`).
+- **Anonymous Visitor Isolation & Admin Protection ([`backend/app/utils/visitor_session.py`](backend/app/utils/visitor_session.py), [`backend/app/utils/access_control.py`](backend/app/utils/access_control.py)):** Every visitor automatically receives a high-entropy browser-local session ID (`X-Stockwise-Session`, with `HttpOnly` cookie fallback). All private portfolio, report, research, debate, forecast, evidence, firewall, and shock queries strictly filter by `visitor_session_id` (returning `404` on cross-visitor ID attempts). Internal endpoints (`/api/jobs/run`, `/api/jobs/history`, `/api/auth/verify`) enforce constant-time `hmac.compare_digest` verification against `ADMIN_ACCESS_TOKEN` (falling back to `DEMO_ACCESS_TOKEN`, failing closed with `503` in production if unset).
+- **Tiered Rate Limiting, Cooldowns & Gemini Credit Caps ([`backend/app/utils/rate_limit.py`](backend/app/utils/rate_limit.py)):** Per-verified-IP sliding windows with automatic cooldowns returning HTTP `429` + `Retry-After`: Standard `120/min`, Expensive compute/verify/PDF `15/min` (`30s` cooldown), AI routes (`research`, `debate`, `reports`) `6/min` (`60s` cooldown), Gemini provider budget `4/min` per IP (`60s` cooldown) + `30/min` global + `400/day` global cap (graceful deterministic fallback on exhaustion), Admin auth `10/min` (`60s` cooldown). Ignores spoofed `X-Real-IP`, `CF-Connecting-IP`, `True-Client-IP`, untrusted `X-Forwarded-For`, and never keys rate limits on `X-Stockwise-Session`.
+- **Parser, Request-Size & Transport Hardening:** `4 MB` HTTP request-body limit (`413`), `defusedxml` (`1 MB` RSS cap), `pypdf` (`2 MB` / `30`-page / encryption limits), `12s` Gemini timeout, `8s` outbound HTTP timeout, non-wildcard CORS, and HSTS/CSP/`X-Frame-Options: DENY` headers (`main.py` & `frontend/vercel.json`).
 - **Zero Known Dependency CVEs:** Verified locally via `pip-audit -r requirements.txt` (`No known vulnerabilities found`) and `npm audit --omit=dev` / `npm audit` (`found 0 vulnerabilities`).
 
 ---
@@ -558,9 +559,10 @@ Copy the tracked templates (never commit `.env` files):
 | `CORS_ORIGINS` / `CORS_ORIGIN_REGEX` | `backend/.env` | Exact frontend origin(s) (never `*` with credentials) |
 | `MARKET_CACHE_TTL_SECONDS` / `HISTORY_DB_CACHE_TTL_SECONDS` | `backend/.env` | `300` / `21600` |
 | `HTTP_TIMEOUT_SECONDS` | `backend/.env` | `8` |
-| `RATE_LIMIT_ENABLED` / `RATE_LIMIT_*_PER_MINUTE` | `backend/.env` | `true`; `120` default, `25` expensive, `10` auth |
+| `RATE_LIMIT_ENABLED` / `RATE_LIMIT_*` | `backend/.env` | `true`; `120`/min default, `15`/min expensive (`30s` cooldown), `6`/min AI (`60s` cooldown), `4`/min per-IP / `30`/min global / `400`/day Gemini cap, `10`/min auth |
+| `GEMINI_TIMEOUT_SECONDS` / `MAX_REQUEST_BODY_BYTES` | `backend/.env` | `12`s Gemini timeout / `4194304` (`4 MB`) HTTP payload cap |
 | `TRUST_PROXY_HEADERS` / `TRUSTED_PROXY_IPS` / `TRUSTED_PROXY_HOPS` | `backend/.env` | `false` locally; `true` + `1` hop on Render |
-| `ACCESS_CONTROL_MODE` / `DEMO_ACCESS_TOKEN` | `backend/.env` | `open_local` locally; `demo_token` + secret token in public demos |
+| `ACCESS_CONTROL_MODE` / `ADMIN_ACCESS_TOKEN` | `backend/.env` | `public` (anonymous access with visitor session isolation); `ADMIN_ACCESS_TOKEN` protects `/api/jobs/*` (falls back to `DEMO_ACCESS_TOKEN`) |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | `backend/.env` | Optional; defaults to `gemini-3.5-flash-lite` |
 | `NEWS_API_KEY` | `backend/.env` | Optional; Google News RSS runs with no key |
 | `VITE_API_BASE_URL` | `frontend/.env` | Empty locally (Vite proxy); deployed Render HTTPS URL on Vercel |
@@ -605,7 +607,7 @@ npm run test:e2e
 ## 14. Deployment Readiness & Scalability Analysis
 
 ### Free-Tier Cloud Blueprints Included (Not Yet Live-Deployed)
-- **Backend + PostgreSQL ([`render.yaml`](render.yaml)):** Provisions `stockwise-ai-backend` (Python 3.11, `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/api/health`) and `stockwise-ai-db` (Render Free PostgreSQL). Requires setting `CORS_ORIGINS`, `DEMO_ACCESS_TOKEN`, and optional `GEMINI_API_KEY` / `NEWS_API_KEY` in the Render Dashboard.
+- **Backend + PostgreSQL ([`render.yaml`](render.yaml)):** Provisions `stockwise-ai-backend` (Python 3.11, `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/api/health`) and `stockwise-ai-db` (Render Free PostgreSQL) with `ACCESS_CONTROL_MODE=public`. Set `CORS_ORIGINS`, `ADMIN_ACCESS_TOKEN` (or retain `DEMO_ACCESS_TOKEN` for `/api/jobs/*`), and optional `GEMINI_API_KEY` / `NEWS_API_KEY` in the Render Dashboard.
 - **Frontend ([`frontend/vercel.json`](frontend/vercel.json)):** SPA rewrites + strict CSP/HSTS/Frame headers. Import `frontend/` as Root Directory and set `VITE_API_BASE_URL=https://<your-render-service>.onrender.com`.
 - **Optional Scheduled Daily Briefing ([`.github/workflows/daily-briefing.yml`](.github/workflows/daily-briefing.yml)):** Weekday `09:15 IST` trigger using repository secrets `STOCKWISE_API_BASE_URL` and `STOCKWISE_DEMO_TOKEN`.
 - **CI Pipeline ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Automated backend (`ruff`, `pytest`, `pip-audit`) and frontend (`eslint`, `vitest`, `vite build`, `npm audit`) checks on push/PR to `main`.

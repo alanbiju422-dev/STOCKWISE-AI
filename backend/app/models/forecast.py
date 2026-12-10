@@ -18,6 +18,7 @@ class ForecastRecord(Base):
     __tablename__ = "forecasts"
 
     id = Column(Integer, primary_key=True, index=True)
+    visitor_session_id = Column(String(64), nullable=True, index=True)
     stock_symbol = Column(String(32), nullable=False, index=True)
     company_name = Column(String(120), nullable=False)
     benchmark_symbol = Column(String(32), nullable=False, default="^NSEI")

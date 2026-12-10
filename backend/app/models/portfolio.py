@@ -18,6 +18,7 @@ class PaperPortfolio(Base):
     __tablename__ = "paper_portfolios"
 
     id = Column(Integer, primary_key=True, index=True)
+    visitor_session_id = Column(String(64), nullable=True, index=True)
     name = Column(String(120), nullable=False)
     description = Column(Text, nullable=True)
     max_position_concentration_pct = Column(Float, nullable=False, default=50.0)

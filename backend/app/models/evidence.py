@@ -18,6 +18,7 @@ class EvidenceClaim(Base):
     __tablename__ = "evidence_claims"
 
     id = Column(Integer, primary_key=True, index=True)
+    visitor_session_id = Column(String(64), nullable=True, index=True)
     claim_text = Column(Text, nullable=False)
     source_url = Column(Text, nullable=True)
     related_symbol = Column(String(32), nullable=True, index=True)

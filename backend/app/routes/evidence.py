@@ -23,6 +23,7 @@ from app.services.manipulation_detector import get_manipulation_demo_cases
 from app.utils.access_control import require_mutation_access, require_workspace_access
 from app.utils.constants import SUPPORTED_STOCKS, VALID_VERIFICATION_STATUSES
 from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
+from app.utils.visitor_session import get_visitor_session_id
 
 router = APIRouter(prefix="/evidence", tags=["Evidence Verification & Manipulation Lab"])
 
@@ -35,9 +36,10 @@ router = APIRouter(prefix="/evidence", tags=["Evidence Verification & Manipulati
 )
 def submit_and_verify_claim(
     request: EvidenceSubmitRequest,
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> EvidenceClaimResponse:
-    """Submit a financial claim and optional source URL for deterministic verification and database persistence."""
+    """Submit a financial claim and optional source URL for deterministic verification and session-scoped persistence."""
     if request.related_symbol:
         normalized = request.related_symbol.strip().upper()
         if normalized not in SUPPORTED_STOCKS:
@@ -54,6 +56,7 @@ def submit_and_verify_claim(
         claim_text=request.claim_text,
         source_url=request.source_url,
         related_symbol=request.related_symbol,
+        visitor_session_id=visitor_session_id,
     )
     return EvidenceClaimResponse(**result)
 
@@ -66,16 +69,22 @@ def submit_and_verify_claim(
 def get_submitted_claims(
     status: Optional[str] = Query(default=None, description="Filter by verification status."),
     limit: int = Query(default=50, ge=1, le=200),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> List[EvidenceClaimResponse]:
-    """List submitted financial claims stored in the database."""
+    """List submitted financial claims owned by the calling visitor session."""
     normalized_status = status.strip().upper() if status else None
     if normalized_status and normalized_status not in VALID_VERIFICATION_STATUSES:
         raise HTTPException(
             status_code=400,
             detail=f"Invalid status filter '{status}'. Valid statuses: {', '.join(sorted(VALID_VERIFICATION_STATUSES))}.",
         )
-    records = list_evidence_claims(db=db, status_filter=normalized_status, limit=limit)
+    records = list_evidence_claims(
+        db=db,
+        status_filter=normalized_status,
+        limit=limit,
+        visitor_session_id=visitor_session_id,
+    )
     return [EvidenceClaimResponse(**item) for item in records]
 
 
@@ -86,10 +95,18 @@ def get_submitted_claims(
 )
 def get_single_claim(
     claim_id: int,
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> EvidenceClaimResponse:
-    """Retrieve a single stored evidence claim and its verification audit trail."""
-    claim = db.query(EvidenceClaim).filter(EvidenceClaim.id == claim_id).first()
+    """Retrieve a single stored evidence claim owned by the calling visitor session."""
+    claim = (
+        db.query(EvidenceClaim)
+        .filter(
+            EvidenceClaim.id == claim_id,
+            EvidenceClaim.visitor_session_id == visitor_session_id,
+        )
+        .first()
+    )
     if claim is None:
         raise HTTPException(status_code=404, detail=f"Evidence claim #{claim_id} was not found.")
     return EvidenceClaimResponse(**serialize_claim_record(claim))
@@ -102,10 +119,11 @@ def get_single_claim(
 )
 def get_verification_audit_history(
     limit: int = Query(default=50, ge=1, le=200),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> List[VerificationAuditItem]:
-    """Return chronological verification history entries across submitted claims."""
-    rows = list_verification_history(db=db, limit=limit)
+    """Return chronological verification history entries owned by the calling visitor session."""
+    rows = list_verification_history(db=db, limit=limit, visitor_session_id=visitor_session_id)
     return [VerificationAuditItem(**item) for item in rows]
 
 

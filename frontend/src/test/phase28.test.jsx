@@ -44,11 +44,12 @@ beforeEach(() => {
 });
 
 describe('Phase 2.8 MarketShockPage Decoupling (AUDIT-006)', () => {
-  it('renders public demo scenarios when locked (history returns 401) and surfaces Enter Demo Token CTA in history panel', async () => {
+  it('renders public demo scenarios cleanly when history request fails without blocking scenarios or showing a token prompt', async () => {
     vi.spyOn(api, 'getShockScenarios').mockResolvedValue(MOCK_SCENARIOS);
-    const err401 = new Error('Authentication required to access workspace data in controlled demo mode.');
-    err401.status = 401;
-    vi.spyOn(api, 'getShockHistory').mockRejectedValue(err401);
+    const err429 = new Error('Rate limit exceeded. Wait 30s.');
+    err429.status = 429;
+    err429.isRateLimitError = true;
+    vi.spyOn(api, 'getShockHistory').mockRejectedValue(err429);
 
     render(
       <MemoryRouter>
@@ -56,7 +57,7 @@ describe('Phase 2.8 MarketShockPage Decoupling (AUDIT-006)', () => {
       </MemoryRouter>
     );
 
-    // All 3 predefined public scenarios MUST appear despite 401 on protected /shock/history
+    // All 3 predefined public scenarios MUST appear despite transient error on /shock/history
     await waitFor(() =>
       expect(
         screen.getByText('RBI Monetary Policy Statement Signals Supportive Banking Liquidity')
@@ -69,9 +70,9 @@ describe('Phase 2.8 MarketShockPage Decoupling (AUDIT-006)', () => {
       screen.getByText('Poisoned Analyst Note Containing Prompt-Injection Payload')
     ).toBeInTheDocument();
 
-    // History section displays actionable 401 ErrorPanel + Enter Demo Token CTA without blocking scenarios
-    expect(screen.getByText(/Market Shock history requires access token/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Enter Demo Token/i })).toBeInTheDocument();
+    // History section displays actionable cooldown ErrorPanel without any demo-token CTA
+    expect(screen.getByText(/Rate Limit Cooldown \(429\)/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Enter Demo Token/i })).not.toBeInTheDocument();
   });
 
   it('surfaces simulation error cleanly without hiding scenarios when execute fails in locked mode', async () => {

@@ -17,6 +17,7 @@ class ResearchHistory(Base):
     __tablename__ = "research_history"
 
     id = Column(Integer, primary_key=True, index=True)
+    visitor_session_id = Column(String(64), nullable=True, index=True)
     stock_symbol = Column(String(32), nullable=False, index=True)
     research_score = Column(Float, nullable=True)
     fundamental_component = Column(Float, nullable=True)

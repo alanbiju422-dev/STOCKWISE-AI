@@ -280,6 +280,7 @@ def _score_news_component(
     include_live_news: bool = True,
     prefetched_news_items: Optional[List[Dict[str, Any]]] = None,
     include_workspace_evidence: bool = True,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Compute News Component (N) strictly from verified claims, accepted firewall events,
     verified passage sessions, or live verified-source news.
@@ -300,7 +301,7 @@ def _score_news_component(
 
     if include_workspace_evidence:
         # 1. Include user/analyst claims in DB that actually achieved VERIFIED status for this stock
-        verified_claims = get_verified_claims_for_symbol(db, symbol)
+        verified_claims = get_verified_claims_for_symbol(db, symbol, visitor_session_id=visitor_session_id)
         for claim in verified_claims:
             _add_entry(
                 label=f"Verified Claim #{claim.id}",
@@ -309,13 +310,14 @@ def _score_news_component(
             )
 
         # 2. Include ACCEPTED Information Firewall items (including verified REAL_SHOCK developments)
+        fw_query = db.query(FirewallDecision).filter(
+            FirewallDecision.related_symbol == symbol,
+            FirewallDecision.allowed_into_research.is_(True),
+        )
+        if visitor_session_id is not None:
+            fw_query = fw_query.filter(FirewallDecision.visitor_session_id == visitor_session_id)
         accepted_firewall = (
-            db.query(FirewallDecision)
-            .filter(
-                FirewallDecision.related_symbol == symbol,
-                FirewallDecision.allowed_into_research.is_(True),
-            )
-            .order_by(FirewallDecision.created_at.desc(), FirewallDecision.id.desc())
+            fw_query.order_by(FirewallDecision.created_at.desc(), FirewallDecision.id.desc())
             .limit(5)
             .all()
         )
@@ -328,13 +330,14 @@ def _score_news_component(
             )
 
         # 3. Include VERIFIED passage-level VerificationSessions for this stock
+        vs_query = db.query(VerificationSession).filter(
+            VerificationSession.related_symbol == symbol,
+            VerificationSession.overall_status == "VERIFIED",
+        )
+        if visitor_session_id is not None:
+            vs_query = vs_query.filter(VerificationSession.visitor_session_id == visitor_session_id)
         verified_sessions = (
-            db.query(VerificationSession)
-            .filter(
-                VerificationSession.related_symbol == symbol,
-                VerificationSession.overall_status == "VERIFIED",
-            )
-            .order_by(VerificationSession.created_at.desc(), VerificationSession.id.desc())
+            vs_query.order_by(VerificationSession.created_at.desc(), VerificationSession.id.desc())
             .limit(5)
             .all()
         )
@@ -523,6 +526,7 @@ def run_stock_research(
     prefetched_news_items: Optional[List[Dict[str, Any]]] = None,
     include_workspace_evidence: bool = True,
     include_ai_summary: bool = True,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Execute complete deterministic stock research report and persist history in database."""
     if symbol not in SUPPORTED_STOCKS:
@@ -599,6 +603,7 @@ def run_stock_research(
         include_live_news=include_live_news,
         prefetched_news_items=resolved_news_items,
         include_workspace_evidence=include_workspace_evidence,
+        visitor_session_id=visitor_session_id,
     )
     comp_m = _score_market_component(history, risk)
 
@@ -657,6 +662,7 @@ def run_stock_research(
     now = datetime.now(timezone.utc)
     if persist_history:
         history_record = ResearchHistory(
+            visitor_session_id=visitor_session_id,
             stock_symbol=symbol,
             research_score=overall_score,
             fundamental_component=comp_f["score"],
@@ -733,8 +739,11 @@ def list_research_history(
     db: Session,
     symbol: Optional[str] = None,
     limit: int = 25,
+    visitor_session_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     query = db.query(ResearchHistory)
+    if visitor_session_id is not None:
+        query = query.filter(ResearchHistory.visitor_session_id == visitor_session_id)
     if symbol:
         query = query.filter(ResearchHistory.stock_symbol == symbol.upper())
     rows = (

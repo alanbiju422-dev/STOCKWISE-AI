@@ -20,7 +20,7 @@ const IMPLEMENTED_FEATURES = [
   'Live Market Shock Simulator connecting accepted REAL SHOCK events directly into Research Desk News (N) scoring with before/after deltas and hydrated historical firewall audit trails',
   'Educational Paper Portfolio with BUY, partial/full SELL, REMOVE, safe portfolio deletion, Beta vs NIFTY 50, Sharpe ratio, 6M equity curve, configurable risk guardrails, and 5-preset + custom Stress Testing Lab',
   '16-Section AI Research Reports with authenticated server-rendered PDF (fpdf2) and Markdown exports, Research Memory comparison, live-news-consistent Daily Briefing, and idempotent tracked job runs',
-  'SQLAlchemy + Alembic schema migrations (SQLite PRAGMA foreign_keys=ON & PostgreSQL-compatible dialect config), IP-pinned SSRF protection, defusedxml RSS parsing, rate limiting, and controlled demo-token access protection',
+  'SQLAlchemy + Alembic schema migrations (SQLite PRAGMA foreign_keys=ON & PostgreSQL-compatible dialect config), fail-closed IP-pinned SSRF protection, defusedxml RSS parsing, tiered AI rate limiting with cooldowns, anonymous visitor session isolation, and admin-protected automation jobs',
 ];
 
 const REMAINING_ROADMAP = [
@@ -62,7 +62,7 @@ export function AboutPage() {
           <div className="max-w-3xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300">
               <ShieldCheck className="h-3.5 w-3.5" />
-              PromptWaves 2026 — Signal in the Noise · Controlled Demo Release
+              PromptWaves 2026 — Signal in the Noise · Public Hackathon Edition
             </div>
             <h2 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               STOCKWISE AI — Verify the Market. Challenge the Signals.
@@ -120,10 +120,11 @@ export function AboutPage() {
           </div>
           <ul className="mt-3 space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
             <li>
-              <strong className="text-slate-800 dark:text-slate-200">Controlled Access Protection:</strong> In{' '}
-              <code className="font-mono">demo_token</code> deployments, all private workspace reads and mutating
-              endpoints enforce <code className="font-mono">X-Stockwise-Token</code> / Bearer verification via
-              session-scoped storage (never localStorage or URLs).
+              <strong className="text-slate-800 dark:text-slate-200">Public Access &amp; Visitor Isolation:</strong>{' '}
+              All core research, verification, debate, forecasting, portfolio, shock, and report features are publicly
+              accessible without login or demo tokens. Each browser receives an automatic anonymous session ID (
+              <code className="font-mono">X-Stockwise-Session</code>) so portfolios, reports, and claims stay isolated
+              per visitor, while internal automation endpoints remain admin-protected.
             </li>
             <li>
               <strong className="text-slate-800 dark:text-slate-200">IP-Pinned SSRF &amp; Safe Parsing:</strong>{' '}
@@ -167,7 +168,7 @@ export function AboutPage() {
             Honest Future Production Roadmap (Not Yet Implemented)
           </div>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            Capabilities intentionally separated from the current educational controlled-demo build.
+            Capabilities intentionally separated from the current educational public hackathon build.
           </p>
           <ul className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-300">
             {REMAINING_ROADMAP.map((item, idx) => (
@@ -205,7 +206,7 @@ export function AboutPage() {
             <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
               <div className="text-[10px] uppercase tracking-wider text-slate-600 dark:text-slate-400">Access Mode</div>
               <div className="mt-1 font-mono text-xs font-semibold text-slate-900 dark:text-white">
-                {health.access_control?.mode || 'open_local'}
+                {health.access_control?.mode || 'public'}
               </div>
             </div>
             <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">

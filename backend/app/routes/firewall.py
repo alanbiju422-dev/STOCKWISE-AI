@@ -30,6 +30,7 @@ from app.services.information_firewall import (
 from app.utils.access_control import require_mutation_access, require_workspace_access
 from app.utils.constants import SUPPORTED_STOCKS
 from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
+from app.utils.visitor_session import get_visitor_session_id
 
 router = APIRouter(prefix="/firewall", tags=["Advanced Evidence & Information Firewall"])
 
@@ -79,6 +80,7 @@ class PdfDocumentInspectRequest(BaseModel):
 )
 def verify_passages(
     body: AdvancedVerifyRequest,
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> VerificationSessionResponse:
     """Extract factual claims, match against source passages via TF-IDF + char 3-gram + lexical checks, and score quality."""
@@ -94,6 +96,7 @@ def verify_passages(
         reference_passage=body.reference_passage,
         related_symbol=body.related_symbol,
         persist=True,
+        visitor_session_id=visitor_session_id,
     )
     return VerificationSessionResponse(**res)
 
@@ -105,10 +108,18 @@ def verify_passages(
 )
 def get_verification_sessions(
     limit: int = Query(default=30, ge=1, le=100),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> List[VerificationSessionResponse]:
-    """List saved passage-level evidence verification sessions."""
-    return [VerificationSessionResponse(**item) for item in list_verification_sessions(db=db, limit=limit)]
+    """List saved passage-level evidence verification sessions owned by the calling visitor."""
+    return [
+        VerificationSessionResponse(**item)
+        for item in list_verification_sessions(
+            db=db,
+            limit=limit,
+            visitor_session_id=visitor_session_id,
+        )
+    ]
 
 
 @router.post(
@@ -119,6 +130,7 @@ def get_verification_sessions(
 )
 def inspect_via_firewall(
     body: FirewallCheckRequest,
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> FirewallDecisionResponse:
     """Pass submitted text content through the Information Firewall (ACCEPT / REQUEST VERIFICATION / QUARANTINE / REJECT)."""
@@ -135,6 +147,7 @@ def inspect_via_firewall(
         related_symbol=body.related_symbol,
         source_channel=body.source_channel,
         filename=body.filename,
+        visitor_session_id=visitor_session_id,
     )
     return FirewallDecisionResponse(**res)
 
@@ -147,6 +160,7 @@ def inspect_via_firewall(
 )
 def inspect_uploaded_text_document(
     body: DocumentInspectRequest,
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> FirewallDecisionResponse:
     """Inspect a safe UTF-8 text document upload, compute its SHA-256 hash, scan for prompt injection, and log integrity."""
@@ -164,6 +178,7 @@ def inspect_uploaded_text_document(
         source_channel="DOCUMENT_UPLOAD",
         filename=body.filename,
         content_type=body.content_type,
+        visitor_session_id=visitor_session_id,
     )
     return FirewallDecisionResponse(**res)
 
@@ -176,6 +191,7 @@ def inspect_uploaded_text_document(
 )
 def inspect_uploaded_pdf_document(
     body: PdfDocumentInspectRequest,
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> FirewallDecisionResponse:
     """Safely extract text from an uploaded PDF (<= 2 MB, <= 30 pages), hash raw PDF bytes, and run the Information Firewall."""
@@ -210,6 +226,7 @@ def inspect_uploaded_pdf_document(
         filename=body.filename,
         content_type="application/pdf",
         raw_bytes_override=pdf_bytes,
+        visitor_session_id=visitor_session_id,
     )
     return FirewallDecisionResponse(**res)
 
@@ -225,10 +242,19 @@ def get_firewall_decisions(
         description="Optional filter: ACCEPT, REQUEST VERIFICATION, QUARANTINE, REJECT",
     ),
     limit: int = Query(default=40, ge=1, le=100),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> List[FirewallDecisionResponse]:
-    """List Information Firewall audit decisions."""
-    return [FirewallDecisionResponse(**item) for item in list_firewall_decisions(db=db, action_filter=action, limit=limit)]
+    """List Information Firewall audit decisions owned by the calling visitor."""
+    return [
+        FirewallDecisionResponse(**item)
+        for item in list_firewall_decisions(
+            db=db,
+            action_filter=action,
+            limit=limit,
+            visitor_session_id=visitor_session_id,
+        )
+    ]
 
 
 @router.get(
@@ -238,7 +264,15 @@ def get_firewall_decisions(
 )
 def get_document_integrity_records(
     limit: int = Query(default=30, ge=1, le=100),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> List[DocumentIntegrityResponse]:
-    """List SHA-256 document content-integrity audit records."""
-    return [DocumentIntegrityResponse(**item) for item in list_document_integrity_records(db=db, limit=limit)]
+    """List SHA-256 document content-integrity audit records owned by the calling visitor."""
+    return [
+        DocumentIntegrityResponse(**item)
+        for item in list_document_integrity_records(
+            db=db,
+            limit=limit,
+            visitor_session_id=visitor_session_id,
+        )
+    ]

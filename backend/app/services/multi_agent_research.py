@@ -73,6 +73,7 @@ def _gather_grounded_evidence(
     symbol: str,
     force_refresh: bool = False,
     research_payload: Optional[Dict[str, Any]] = None,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Assemble strictly separated trusted evidence vs quarantined/unverified claims for debate."""
     research = research_payload or run_stock_research(
@@ -80,6 +81,8 @@ def _gather_grounded_evidence(
         db=db,
         force_refresh=force_refresh,
         persist_history=False,
+        include_ai_summary=False,
+        visitor_session_id=visitor_session_id,
     )
 
     quote = research["quote"]
@@ -138,12 +141,19 @@ def _gather_grounded_evidence(
             }
         )
 
+    def _scope(query, model):
+        if visitor_session_id is not None:
+            return query.filter(model.visitor_session_id == visitor_session_id)
+        return query
+
     # Verified Evidence Claims from DB
     verified_claims = (
-        db.query(EvidenceClaim)
-        .filter(
-            EvidenceClaim.related_symbol == symbol,
-            EvidenceClaim.verification_status == STATUS_VERIFIED,
+        _scope(
+            db.query(EvidenceClaim).filter(
+                EvidenceClaim.related_symbol == symbol,
+                EvidenceClaim.verification_status == STATUS_VERIFIED,
+            ),
+            EvidenceClaim,
         )
         .order_by(EvidenceClaim.submitted_at.desc())
         .limit(5)
@@ -162,10 +172,12 @@ def _gather_grounded_evidence(
 
     # Accepted Information Firewall decisions (allowed into trusted research)
     accepted_fw = (
-        db.query(FirewallDecision)
-        .filter(
-            FirewallDecision.related_symbol == symbol,
-            FirewallDecision.allowed_into_research.is_(True),
+        _scope(
+            db.query(FirewallDecision).filter(
+                FirewallDecision.related_symbol == symbol,
+                FirewallDecision.allowed_into_research.is_(True),
+            ),
+            FirewallDecision,
         )
         .order_by(FirewallDecision.created_at.desc())
         .limit(5)
@@ -184,8 +196,10 @@ def _gather_grounded_evidence(
 
     # Passage-level VerificationSessions (Phase E integration)
     ver_sessions = (
-        db.query(VerificationSession)
-        .filter(VerificationSession.related_symbol == symbol)
+        _scope(
+            db.query(VerificationSession).filter(VerificationSession.related_symbol == symbol),
+            VerificationSession,
+        )
         .order_by(VerificationSession.created_at.desc(), VerificationSession.id.desc())
         .limit(6)
         .all()
@@ -209,20 +223,24 @@ def _gather_grounded_evidence(
 
     # Quarantined / Rejected items — tracked strictly for Chief Judge rejection awareness, NEVER as trusted proof
     blocked_fw = (
-        db.query(FirewallDecision)
-        .filter(
-            FirewallDecision.related_symbol == symbol,
-            FirewallDecision.allowed_into_research.is_(False),
+        _scope(
+            db.query(FirewallDecision).filter(
+                FirewallDecision.related_symbol == symbol,
+                FirewallDecision.allowed_into_research.is_(False),
+            ),
+            FirewallDecision,
         )
         .order_by(FirewallDecision.created_at.desc())
         .limit(5)
         .all()
     )
     unverified_claims = (
-        db.query(EvidenceClaim)
-        .filter(
-            EvidenceClaim.related_symbol == symbol,
-            EvidenceClaim.verification_status != STATUS_VERIFIED,
+        _scope(
+            db.query(EvidenceClaim).filter(
+                EvidenceClaim.related_symbol == symbol,
+                EvidenceClaim.verification_status != STATUS_VERIFIED,
+            ),
+            EvidenceClaim,
         )
         .order_by(EvidenceClaim.submitted_at.desc())
         .limit(5)
@@ -801,6 +819,7 @@ def run_multi_agent_debate(
     symbol: str,
     force_refresh: bool = False,
     research_payload: Optional[Dict[str, Any]] = None,
+    visitor_session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Execute Round 1 (Bull, Bear, Risk), Round 2 Rebuttal, and Chief Judge synthesis and persist session."""
     if symbol not in SUPPORTED_STOCKS:
@@ -811,6 +830,7 @@ def run_multi_agent_debate(
         symbol=symbol,
         force_refresh=force_refresh,
         research_payload=research_payload,
+        visitor_session_id=visitor_session_id,
     )
 
     bull = _run_bull_analyst_deterministic(ctx)
@@ -828,6 +848,7 @@ def run_multi_agent_debate(
 
     now = datetime.now(timezone.utc)
     session_row = ResearchSession(
+        visitor_session_id=visitor_session_id,
         stock_symbol=symbol,
         company_name=ctx["company_name"],
         execution_mode=session_mode,
@@ -959,8 +980,11 @@ def list_research_sessions(
     db: Session,
     symbol: Optional[str] = None,
     limit: int = 20,
+    visitor_session_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     query = db.query(ResearchSession)
+    if visitor_session_id is not None:
+        query = query.filter(ResearchSession.visitor_session_id == visitor_session_id)
     if symbol:
         query = query.filter(ResearchSession.stock_symbol == symbol.upper())
     rows = query.order_by(ResearchSession.created_at.desc(), ResearchSession.id.desc()).limit(limit).all()

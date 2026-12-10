@@ -28,10 +28,11 @@ from app.services.report_generator import (
     serialize_report,
 )
 from app.services.research_memory import get_research_memory_for_stock
-from app.utils.access_control import require_mutation_access, require_workspace_access
+from app.utils.access_control import require_admin_access, require_mutation_access, require_workspace_access
 from app.utils.constants import SUPPORTED_STOCKS
-from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
+from app.utils.rate_limit import rate_limit_ai, rate_limit_default, rate_limit_expensive
 from app.utils.security import validate_stock_symbol
+from app.utils.visitor_session import get_visitor_session_id
 
 router = APIRouter(tags=["Reports, Memory, Briefing & Jobs"])
 
@@ -46,13 +47,22 @@ router = APIRouter(tags=["Reports, Memory, Briefing & Jobs"])
 def get_report_list(
     symbol: Optional[str] = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> List[ResearchReportListItem]:
-    """List previously generated structured research reports."""
+    """List previously generated structured research reports owned by the calling visitor session."""
     normalized = validate_stock_symbol(symbol) if symbol else None
     if normalized and normalized not in SUPPORTED_STOCKS:
         raise HTTPException(status_code=404, detail=f"Unsupported symbol '{symbol}'.")
-    return [ResearchReportListItem(**item) for item in list_reports(db=db, symbol=normalized, limit=limit)]
+    return [
+        ResearchReportListItem(**item)
+        for item in list_reports(
+            db=db,
+            symbol=normalized,
+            limit=limit,
+            visitor_session_id=visitor_session_id,
+        )
+    ]
 
 
 @router.get(
@@ -62,10 +72,18 @@ def get_report_list(
 )
 def get_report_detail(
     report_id: int,
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> ResearchReportResponse:
-    """Retrieve a stored 16-section research report."""
-    row = db.query(ResearchReport).filter(ResearchReport.id == report_id).first()
+    """Retrieve a stored 16-section research report owned by the calling visitor session."""
+    row = (
+        db.query(ResearchReport)
+        .filter(
+            ResearchReport.id == report_id,
+            ResearchReport.visitor_session_id == visitor_session_id,
+        )
+        .first()
+    )
     if row is None:
         raise HTTPException(status_code=404, detail=f"Research report #{report_id} not found.")
     return ResearchReportResponse(**serialize_report(row))
@@ -78,10 +96,18 @@ def get_report_detail(
 def export_report_file(
     report_id: int,
     format: str = Query(default="pdf", description="Export format: pdf or md"),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Export a stored 16-section research dossier as a genuine server-rendered PDF or Markdown file."""
-    row = db.query(ResearchReport).filter(ResearchReport.id == report_id).first()
+    """Export a stored 16-section research dossier owned by the calling visitor session."""
+    row = (
+        db.query(ResearchReport)
+        .filter(
+            ResearchReport.id == report_id,
+            ResearchReport.visitor_session_id == visitor_session_id,
+        )
+        .first()
+    )
     if row is None:
         raise HTTPException(status_code=404, detail=f"Research report #{report_id} not found.")
     report_dict = serialize_report(row)
@@ -109,21 +135,27 @@ def export_report_file(
     "/reports/{symbol}",
     response_model=ResearchReportResponse,
     status_code=201,
-    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
+    dependencies=[Depends(rate_limit_ai), Depends(require_mutation_access)],
 )
 def create_research_report(
     symbol: str,
     refresh: bool = Query(default=False),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> ResearchReportResponse:
-    """Generate and persist a full 16-section research dossier combining debate, forecast, score, risk, and evidence."""
+    """Generate and persist a full 16-section research dossier scoped to the calling visitor session."""
     normalized = validate_stock_symbol(symbol)
     if normalized not in SUPPORTED_STOCKS:
         raise HTTPException(
             status_code=404,
             detail=f"Unsupported symbol '{symbol}'. Supported: {', '.join(SUPPORTED_STOCKS.keys())}.",
         )
-    res = generate_structured_research_report(db=db, symbol=normalized, force_refresh=refresh)
+    res = generate_structured_research_report(
+        db=db,
+        symbol=normalized,
+        force_refresh=refresh,
+        visitor_session_id=visitor_session_id,
+    )
     return ResearchReportResponse(**res)
 
 
@@ -136,16 +168,23 @@ def create_research_report(
 )
 def get_stock_memory(
     symbol: str,
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> ResearchMemoryResponse:
-    """Return timestamped research memory and Previous vs. Current comparison delta for a stock."""
+    """Return timestamped research memory and Previous vs. Current comparison delta for the calling visitor."""
     normalized = validate_stock_symbol(symbol)
     if normalized not in SUPPORTED_STOCKS:
         raise HTTPException(
             status_code=404,
             detail=f"Unsupported symbol '{symbol}'. Supported: {', '.join(SUPPORTED_STOCKS.keys())}.",
         )
-    return ResearchMemoryResponse(**get_research_memory_for_stock(db=db, symbol=normalized))
+    return ResearchMemoryResponse(
+        **get_research_memory_for_stock(
+            db=db,
+            symbol=normalized,
+            visitor_session_id=visitor_session_id,
+        )
+    )
 
 
 # --- Feature 9: Daily AI Market Briefing ---
@@ -158,10 +197,17 @@ def get_stock_memory(
 )
 def create_daily_briefing(
     refresh: bool = Query(default=False),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> DailyBriefingResponse:
-    """Generate and persist a Daily Indian Market Briefing from available real/verified data."""
-    return DailyBriefingResponse(**generate_daily_briefing(db=db, force_refresh=refresh))
+    """Generate and persist a Daily Indian Market Briefing scoped to the calling visitor session."""
+    return DailyBriefingResponse(
+        **generate_daily_briefing(
+            db=db,
+            force_refresh=refresh,
+            visitor_session_id=visitor_session_id,
+        )
+    )
 
 
 @router.get(
@@ -169,9 +215,12 @@ def create_daily_briefing(
     response_model=Optional[DailyBriefingResponse],
     dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
 )
-def fetch_latest_briefing(db: Session = Depends(get_db)) -> Optional[DailyBriefingResponse]:
-    """Return the most recent persisted Daily Market Briefing, or null if none has been generated yet."""
-    res = get_latest_briefing(db=db)
+def fetch_latest_briefing(
+    visitor_session_id: str = Depends(get_visitor_session_id),
+    db: Session = Depends(get_db),
+) -> Optional[DailyBriefingResponse]:
+    """Return the most recent Daily Market Briefing visible to the calling visitor session."""
+    res = get_latest_briefing(db=db, visitor_session_id=visitor_session_id)
     return DailyBriefingResponse(**res) if res else None
 
 
@@ -182,24 +231,28 @@ def fetch_latest_briefing(db: Session = Depends(get_db)) -> Optional[DailyBriefi
 )
 def fetch_briefing_history(
     limit: int = Query(default=10, ge=1, le=50),
+    visitor_session_id: str = Depends(get_visitor_session_id),
     db: Session = Depends(get_db),
 ) -> List[DailyBriefingResponse]:
-    """List past persisted Daily Market Briefings."""
-    return [DailyBriefingResponse(**item) for item in list_briefings(db=db, limit=limit)]
+    """List past Daily Market Briefings visible to the calling visitor session."""
+    return [
+        DailyBriefingResponse(**item)
+        for item in list_briefings(db=db, limit=limit, visitor_session_id=visitor_session_id)
+    ]
 
 
-# --- Phase I: Idempotent Scheduled / Manual Job Triggers ---
+# --- Phase I: Admin-Protected Scheduled / Manual Job Triggers ---
 
 @router.post(
     "/jobs/run",
-    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_admin_access)],
 )
 def trigger_tracked_job(
     job_name: str = Query(..., description="daily_briefing | evaluate_due_forecasts"),
     force: bool = Query(default=False, description="Allow overriding same-day duplicate prevention"),
     db: Session = Depends(get_db),
 ) -> Dict[str, object]:
-    """Execute a tracked job with same-day duplicate prevention, bounded retry, and failure audit logging."""
+    """Admin-protected tracked job trigger with same-day duplicate prevention and audit logging."""
     try:
         return run_tracked_job(db=db, job_name=job_name, force=force)
     except ValueError as exc:
@@ -208,11 +261,11 @@ def trigger_tracked_job(
 
 @router.get(
     "/jobs/history",
-    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+    dependencies=[Depends(rate_limit_default), Depends(require_admin_access)],
 )
 def get_tracked_job_history(
     limit: int = Query(default=25, ge=1, le=100),
     db: Session = Depends(get_db),
 ) -> List[Dict[str, object]]:
-    """List recent manual or external-cron job run audit entries."""
+    """Admin-protected listing of scheduled/manual server automation job audit entries."""
     return list_job_runs(db=db, limit=limit)

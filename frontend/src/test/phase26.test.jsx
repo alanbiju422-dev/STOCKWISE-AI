@@ -4,11 +4,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 import {
-  DEMO_TOKEN_STORAGE_KEY,
+  VISITOR_SESSION_STORAGE_KEY,
   api,
-  clearDemoToken,
-  getDemoToken,
-  setDemoToken,
+  getVisitorSessionId,
+  resetVisitorSessionId,
 } from '../services/api';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { ErrorPanel } from '../components/StateFeedback';
@@ -34,27 +33,42 @@ beforeEach(() => {
   vi.restoreAllMocks();
   window.sessionStorage.clear();
   window.localStorage.clear();
-  clearDemoToken();
+  resetVisitorSessionId();
 });
 
-describe('Real API Client — Controlled Demo Token & 401/403 Handling (DEF-01 / DEF-10)', () => {
-  it('stores token only in sessionStorage, attaches X-Stockwise-Token header, never leaks in URL, and flags 401/403', async () => {
+describe('Real API Client — Anonymous Visitor Session & 429/401 Handling', () => {
+  it('generates persistent anonymous X-Stockwise-Session header, never sends demo tokens, and flags 429 cooldown & 401/403', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
-    setDemoToken('demo-secret-abc');
-    expect(getDemoToken()).toBe('demo-secret-abc');
-    expect(window.sessionStorage.getItem(DEMO_TOKEN_STORAGE_KEY)).toBe('demo-secret-abc');
-    expect(window.localStorage.getItem(DEMO_TOKEN_STORAGE_KEY)).toBeNull();
+    const sessId = getVisitorSessionId();
+    expect(sessId).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+    expect(window.localStorage.getItem(VISITOR_SESSION_STORAGE_KEY)).toBe(sessId);
 
     fetchSpy.mockResolvedValueOnce(jsonResponse({ status: 'ok' }, 200));
     await api.getHealth();
     const [calledUrl, calledOpts] = fetchSpy.mock.calls[0];
-    expect(calledUrl).not.toContain('demo-secret-abc');
-    expect(calledOpts.headers['X-Stockwise-Token']).toBe('demo-secret-abc');
+    expect(calledUrl).not.toContain(sessId);
+    expect(calledOpts.headers['X-Stockwise-Session']).toBe(sessId);
+    expect(calledOpts.headers['X-Stockwise-Token']).toBeUndefined();
 
-    // 401 Unauthorized sets isAuthError = true
-    fetchSpy.mockResolvedValueOnce(jsonResponse({ detail: 'Token missing or invalid.' }, 401));
-    await expect(api.getPortfolios()).rejects.toMatchObject({
+    // 429 Rate Limit Cooldown sets isRateLimitError = true and parses Retry-After
+    fetchSpy.mockResolvedValueOnce(
+      jsonResponse(
+        { detail: 'Rate limit exceeded for AI research/debate/report endpoints (6 requests/minute, 60s cooldown).' },
+        429,
+        { 'Retry-After': '60' }
+      )
+    );
+    await expect(api.getStockResearch('RELIANCE.NS')).rejects.toMatchObject({
+      status: 429,
+      code: 'RATE_LIMITED',
+      isRateLimitError: true,
+      retryAfter: 60,
+    });
+
+    // 401 Unauthorized on admin endpoint sets isAuthError = true
+    fetchSpy.mockResolvedValueOnce(jsonResponse({ detail: 'Administrator authentication is required.' }, 401));
+    await expect(api.getTrackedJobHistory()).rejects.toMatchObject({
       status: 401,
       code: 'UNAUTHORIZED',
       isAuthError: true,
@@ -69,8 +83,8 @@ describe('Real API Client — Controlled Demo Token & 401/403 Handling (DEF-01 /
     });
   });
 
-  it('downloads authenticated PDF/MD exports via fetch header instead of token in URL', async () => {
-    setDemoToken('export-tok-999');
+  it('downloads session-scoped PDF/MD exports via fetch header instead of token in URL', async () => {
+    const sessId = getVisitorSessionId();
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response('%PDF-1.4 test', {
         status: 200,
@@ -88,66 +102,55 @@ describe('Real API Client — Controlled Demo Token & 401/403 Handling (DEF-01 /
     expect(res.filename).toBe('STOCKWISE-Report-RELIANCE.NS-9.pdf');
     const [url, opts] = fetchSpy.mock.calls[0];
     expect(url).toContain('/reports/detail/9/export?format=pdf');
-    expect(url).not.toContain('export-tok-999');
-    expect(opts.headers['X-Stockwise-Token']).toBe('export-tok-999');
+    expect(opts.headers['X-Stockwise-Session']).toBe(sessId);
+    expect(opts.headers['X-Stockwise-Token']).toBeUndefined();
     expect(clickSpy).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('DashboardLayout & ErrorPanel — Demo Access Token UI (DEF-01)', () => {
-  it('shows Controlled Demo Mode banner, validates token via /auth/verify, unlocks session, and supports clearing', async () => {
+describe('DashboardLayout & ErrorPanel — Public Access Without Demo Token Prompt', () => {
+  it('renders public workspace with zero demo-token modal, banner, or unlock button', async () => {
     vi.spyOn(api, 'getHealth').mockResolvedValue({
       status: 'ok',
       database: 'connected',
-      access_control: { mode: 'demo_token', token_required: true, token_configured: true },
+      access_control: { mode: 'public', public_access: true, token_required: false, admin_protected: true },
     });
-    const verifySpy = vi
-      .spyOn(api, 'verifyAccessToken')
-      .mockRejectedValueOnce(new Error('Invalid access token supplied.'))
-      .mockResolvedValueOnce({ authenticated: true, mode: 'demo_token', token_required: true });
 
     render(
       <MemoryRouter initialEntries={['/']}>
         <DashboardLayout theme="light" toggleTheme={() => {}}>
-          <div>Protected Child Content</div>
+          <div>Public Workspace Content</div>
         </DashboardLayout>
       </MemoryRouter>
     );
 
-    await waitFor(() => expect(screen.getByText(/Controlled Demo Mode:/i)).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: /Enter Token/i }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-
-    // Wrong token shows error and does NOT store in sessionStorage
-    fireEvent.change(screen.getByLabelText(/^Access Token$/i), { target: { value: 'wrong-key' } });
-    fireEvent.click(screen.getByRole('button', { name: /Verify & Unlock/i }));
-    await waitFor(() => expect(screen.getByText(/Invalid access token supplied/i)).toBeInTheDocument());
-    expect(getDemoToken()).toBe('');
-
-    // Valid token unlocks session and closes banner
-    fireEvent.change(screen.getByLabelText(/^Access Token$/i), { target: { value: 'valid-demo-key' } });
-    fireEvent.click(screen.getByRole('button', { name: /Verify & Unlock/i }));
-    await waitFor(() => expect(getDemoToken()).toBe('valid-demo-key'));
-    expect(verifySpy).toHaveBeenCalledTimes(2);
-    await waitFor(() => expect(screen.getByText(/Unlocked/i)).toBeInTheDocument());
-
-    // Re-open dialog and clear token
-    fireEvent.click(screen.getByRole('button', { name: /Manage demo access token/i }));
-    fireEvent.click(screen.getByRole('button', { name: /Lock \/ Clear Token/i }));
-    expect(getDemoToken()).toBe('');
+    await waitFor(() => expect(screen.getByText('Public Workspace Content')).toBeInTheDocument());
+    expect(screen.queryByText(/Controlled Demo Mode:/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Manage demo access token/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Enter Token/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('renders clear 401 and 403 auth recovery buttons in ErrorPanel', () => {
+  it('renders clear 429 cooldown and 401/403 admin-restricted notices in ErrorPanel without token prompts', () => {
     const { rerender } = render(
-      <ErrorPanel title="Portfolio Locked" error={{ status: 401, isAuthError: true, message: 'Auth needed' }} />
+      <ErrorPanel
+        title="AI Rate Limit"
+        error={{ status: 429, isRateLimitError: true, message: 'Cooldown active. Wait 60s.' }}
+      />
     );
-    expect(screen.getByText(/Demo Token Required \(401\)/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Enter Demo Token/i })).toBeInTheDocument();
+    expect(screen.getByText(/Rate Limit Cooldown \(429\)/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Enter Demo Token/i })).not.toBeInTheDocument();
+
+    rerender(
+      <ErrorPanel title="Admin Jobs" error={{ status: 401, isAuthError: true, message: 'Admin auth needed' }} />
+    );
+    expect(screen.getByText(/Admin Restricted \(401\)/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Enter Demo Token/i })).not.toBeInTheDocument();
 
     rerender(
       <ErrorPanel title="Forbidden" error={{ status: 403, isAuthError: true, message: 'Access denied' }} />
     );
-    expect(screen.getByText(/Access Forbidden \(403\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Access Restricted \(403\)/i)).toBeInTheDocument();
   });
 });
 
@@ -363,23 +366,23 @@ describe('ForecastPage, DailyBriefingPage & AboutPage Integrations (DEF-06 / DEF
     expect(screen.getByText(/Evaluated 1 due forecast/i)).toBeInTheDocument();
   });
 
-  it('AboutPage accurately lists implemented features without stale Phase 1/2 roadmap claims', async () => {
+  it('AboutPage accurately lists implemented features and public access mode', async () => {
     vi.spyOn(api, 'getHealth').mockResolvedValue({
       status: 'ok',
       database: 'connected',
       database_engine: 'sqlite',
-      access_control: { mode: 'demo_token', token_required: true },
+      access_control: { mode: 'public', public_access: true, token_required: false },
       integrations: { gemini_ai_summary: 'optional_not_configured', news_provider: 'RSS' },
     });
     render(<AboutPage />);
-    await waitFor(() => expect(screen.getByText(/demo_token/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/^public$/i)).toBeInTheDocument());
     expect(screen.queryByText(/Remaining for Final Phase/i)).not.toBeInTheDocument();
     expect(screen.getByText(/Honest Future Production Roadmap/i)).toBeInTheDocument();
   });
 });
 
 describe('Broader Page & Component Coverage (DEF-10)', () => {
-  it('renders OverviewPage, ResearchDeskPage (with public persist:false when locked), DebatePage, MarketNewsPage, PassageEvidencePanel & App routes', async () => {
+  it('renders OverviewPage, ResearchDeskPage (with persist:true for anonymous visitors), DebatePage, MarketNewsPage, PassageEvidencePanel & App routes', async () => {
     // 1. ResearchDeskPage requests persist:false directly when workspace is locked (avoiding noisy 401s)
     const researchSpy = vi
       .spyOn(api, 'getStockResearch')
@@ -415,7 +418,7 @@ describe('Broader Page & Component Coverage (DEF-10)', () => {
         <ResearchDeskPage />
       </MemoryRouter>
     );
-    await waitFor(() => expect(researchSpy).toHaveBeenCalledWith('RELIANCE.NS', { refresh: false, persist: false }));
+    await waitFor(() => expect(researchSpy).toHaveBeenCalledWith('RELIANCE.NS', { refresh: false, persist: true }));
     expect(await screen.findByText(/Upward trend/i)).toBeInTheDocument();
     unmount();
 

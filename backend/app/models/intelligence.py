@@ -18,6 +18,7 @@ class ResearchReport(Base):
     __tablename__ = "research_reports"
 
     id = Column(Integer, primary_key=True, index=True)
+    visitor_session_id = Column(String(64), nullable=True, index=True)
     stock_symbol = Column(String(32), nullable=False, index=True)
     company_name = Column(String(120), nullable=False)
     report_title = Column(String(255), nullable=False)
@@ -49,6 +50,7 @@ class DailyBriefing(Base):
     __tablename__ = "daily_briefings"
 
     id = Column(Integer, primary_key=True, index=True)
+    visitor_session_id = Column(String(64), nullable=True, index=True)
     briefing_date = Column(String(32), nullable=False, index=True)
     generated_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False, index=True)
     benchmark_snapshot_json = Column(Text, nullable=False, default="{}")
