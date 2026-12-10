@@ -20,50 +20,89 @@ import { EmptyPanel, ErrorPanel, LoadingPanel } from '../components/StateFeedbac
 
 function reportToMarkdown(report) {
   const s = report.sections || {};
+  const hist = s['6_historical_performance'] || {};
+  const rscore = s['7_research_score'] || {};
+  const evRefs = s['12_evidence_references'] || [];
+  const contra = s['13_contradictory_and_quarantined_evidence'] || [];
+  const lims = s['14_data_limitations'] || [];
+
+  const fmtComp = (comp, label) => {
+    if (!comp || !comp.available) return `- ${label}: UNAVAILABLE (effective weight 0%)`;
+    return `- ${label}: ${comp.score >= 0 ? '+' : ''}${Number(comp.score).toFixed(4)} (nominal ${Math.round(
+      (comp.nominal_weight || 0) * 100
+    )}%, effective ${((comp.effective_weight || 0) * 100).toFixed(1)}%)`;
+  };
+
   const lines = [
     `# ${report.report_title}`,
     `**Generated:** ${report.generated_at}`,
-    `**Stock:** ${report.company_name} (${report.stock_symbol})`,
+    `**Stock:** ${report.company_name} (${report.stock_symbol}) · Sector: ${s['2_stock_identity']?.sector || 'N/A'}`,
     '',
-    '## Executive Summary',
-    report.executive_summary,
+    '## 4. Executive Summary',
+    report.executive_summary || '',
     '',
-    '## Market Overview',
+    '## 5. Market Overview',
     `- Price: ${s['5_market_overview']?.current_price ?? 'Unavailable'} (${s['5_market_overview']?.data_status ?? 'UNKNOWN'})`,
     `- Previous Close: ${s['5_market_overview']?.previous_close ?? 'Unavailable'}`,
+    `- Change: ${s['5_market_overview']?.percent_change ?? 'N/A'}%`,
     '',
-    '## Deterministic Research Score',
-    `- Formula: ${s['7_research_score']?.formula || 'S = 0.35F + 0.25N + 0.40M'}`,
-    `- Overall Score: ${s['7_research_score']?.overall_score ?? 'Unavailable'} (${s['7_research_score']?.signal_label || ''})`,
+    '## 6. Historical Performance',
+    `- Window: ${hist.window || '6M'}`,
+    `- Period Change: ${hist.period_change_pct ?? 'N/A'}%`,
+    `- 5D / 20D Move: ${hist.recent_change_5d_pct ?? 'N/A'}% / ${hist.recent_change_20d_pct ?? 'N/A'}%`,
+    `- Trend Summary: ${hist.trend_summary || 'Unavailable'}`,
     '',
-    '## Bullish Analysis',
+    '## 7. Deterministic Research Score',
+    `- Formula: ${rscore.formula || 'S = 0.35F + 0.25N + 0.40M'}`,
+    `- Overall Score: ${rscore.overall_score ?? 'Unavailable'} (${rscore.signal_label || ''})`,
+    fmtComp(rscore.fundamental, 'Fundamental (F)'),
+    fmtComp(rscore.news, 'Verified News (N)'),
+    fmtComp(rscore.market, 'Market (M)'),
+    `- Weight Handling: ${rscore.weight_handling_explanation || 'Standard'}`,
+    '',
+    '## 8. Bullish Analysis',
     s['8_bullish_analysis']?.thesis || '',
     ...(s['8_bullish_analysis']?.supporting_arguments || []).map((a) => `- ${a}`),
     '',
-    '## Bearish Analysis',
+    '## 9. Bearish Analysis',
     s['9_bearish_analysis']?.thesis || '',
     ...(s['9_bearish_analysis']?.supporting_arguments || []).map((a) => `- ${a}`),
     '',
-    '## Risk Analysis',
+    '## 10. Risk Analysis',
     `- Classification: ${s['10_risk_analysis']?.risk_metrics?.risk_level || 'Unavailable'}`,
     `- Volatility: ${s['10_risk_analysis']?.risk_metrics?.historical_volatility_pct ?? 'N/A'}%`,
     `- Max Drawdown: ${s['10_risk_analysis']?.risk_metrics?.max_drawdown_pct ?? 'N/A'}%`,
+    `- Risk Agent: ${s['10_risk_analysis']?.risk_agent?.thesis || ''}`,
     '',
-    '## Four-Week Forecast',
+    '## 11. Four-Week Forecast & Assumptions',
     `- Outperform Probability: ${
       s['11_forecast_and_assumptions']?.outperform_probability !== null &&
       s['11_forecast_and_assumptions']?.outperform_probability !== undefined
         ? `${(s['11_forecast_and_assumptions'].outperform_probability * 100).toFixed(1)}%`
         : 'Insufficient Data'
     } (${s['11_forecast_and_assumptions']?.estimate_label || ''})`,
+    `- Methodology: ${s['11_forecast_and_assumptions']?.methodology || ''}`,
     '',
-    '## Chief Judge Final Conclusion',
+    `## 12. Evidence References (${evRefs.length})`,
+    ...(evRefs.length > 0
+      ? evRefs.map((ev) => `- [${ev.ref_id}] (${ev.trust_status}) ${ev.summary} — Source: ${ev.source}`)
+      : ['- No verified evidence references attached.']),
+    '',
+    `## 13. Contradictory & Quarantined Evidence (${contra.length})`,
+    ...(contra.length > 0
+      ? contra.map((ev) => `- [${ev.status}] ${ev.summary} — ${ev.reason || ''}`)
+      : ['- No contradicted or quarantined items logged for this stock.']),
+    '',
+    '## 14. Data Limitations',
+    ...(lims.length > 0 ? lims.map((l) => `- ${l}`) : ['- Standard public market-data limitations apply.']),
+    '',
+    '## 15. Chief Judge Final Conclusion',
     s['15_final_ai_research_conclusion']?.chief_judge?.final_thesis || '',
     '',
     s['15_final_ai_research_conclusion']?.chief_judge?.final_explanation || '',
     '',
-    '## Educational Disclaimer',
-    report.disclaimer,
+    '## 16. Educational Disclaimer',
+    report.disclaimer || '',
   ];
   return lines.join('\n');
 }
@@ -257,21 +296,29 @@ export function ReportsPage() {
                   </p>
                 </div>
                 <div className="no-print flex flex-wrap gap-2">
+                  <a
+                    href={api.getReportExportUrl(activeReport.id, 'pdf')}
+                    download={`STOCKWISE-Report-${activeReport.stock_symbol}-${activeReport.id}.pdf`}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download PDF
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleDownloadMarkdown}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download .md
+                  </button>
                   <button
                     type="button"
                     onClick={() => window.print()}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   >
                     <Printer className="h-3.5 w-3.5" />
-                    Print / Save as PDF
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadMarkdown}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-emerald-600"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download .md
+                    Print View
                   </button>
                 </div>
               </div>
@@ -307,7 +354,56 @@ export function ReportsPage() {
                 </div>
               </section>
 
-              {/* 7, 8, 9. Research Score + Bull & Bear */}
+              {/* 7. Deterministic Research Score (Section 7 explicitly rendered — B3) */}
+              {s['7_research_score'] && (
+                <section className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold uppercase tracking-wider text-slate-500">
+                        7. Deterministic Research Score ({s['7_research_score'].formula || 'S = 0.35F + 0.25N + 0.40M'})
+                      </h3>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        {s['7_research_score'].signal_label} · {s['7_research_score'].indicator_label}
+                      </p>
+                    </div>
+                    <span className="metric-value rounded-lg border border-slate-200 bg-white px-3 py-1 text-base font-bold text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+                      {formatScore(s['7_research_score'].overall_score)}
+                    </span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    {[
+                      s['7_research_score'].fundamental,
+                      s['7_research_score'].news,
+                      s['7_research_score'].market,
+                    ].map((comp, idx) =>
+                      comp ? (
+                        <div
+                          key={comp.component || idx}
+                          className="rounded-md border border-slate-200/80 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900"
+                        >
+                          <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                            {comp.component}
+                          </div>
+                          <div className="metric-value mt-1 text-sm font-bold text-slate-900 dark:text-white">
+                            {comp.available ? formatScore(comp.score) : 'UNAVAILABLE'}
+                          </div>
+                          <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                            Nominal {Math.round((comp.nominal_weight || 0) * 100)}% · Effective{' '}
+                            {((comp.effective_weight || 0) * 100).toFixed(1)}%
+                          </div>
+                        </div>
+                      ) : null
+                    )}
+                  </div>
+                  {s['7_research_score'].weight_handling_explanation && (
+                    <p className="mt-2.5 text-[11px] text-slate-600 dark:text-slate-400">
+                      {s['7_research_score'].weight_handling_explanation}
+                    </p>
+                  )}
+                </section>
+              )}
+
+              {/* 8 & 9. Bull & Bear */}
               <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="rounded-lg border border-emerald-200/70 bg-emerald-50/30 p-3.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
                   <h3 className="font-bold text-emerald-900 dark:text-emerald-300">Bullish Analysis</h3>

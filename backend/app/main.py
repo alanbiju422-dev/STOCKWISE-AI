@@ -50,6 +50,8 @@ async def lifespan(app: FastAPI):
             "Startup database verification did not succeed immediately; "
             "/api/health will report 'degraded' until database connectivity recovers."
         )
+    for cfg_warn in settings.validate_production_config():
+        logger.warning("Production configuration notice: %s", cfg_warn)
     yield
 
 
@@ -94,6 +96,18 @@ async def sqlalchemy_exception_handler(request: Request, exc: SQLAlchemyError) -
                 "The database service is temporarily unavailable. "
                 "Please wait a moment and retry your request."
             )
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Catch unexpected server exceptions without exposing raw internals or stack traces (Security H2)."""
+    logger.exception("Unhandled error on %s %s (%s)", request.method, request.url.path, exc.__class__.__name__)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": "An internal server error occurred while processing the request. Please try again later."
         },
     )
 

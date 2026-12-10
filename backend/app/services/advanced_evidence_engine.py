@@ -44,7 +44,10 @@ ADV_STATUS_CONTRADICTED = "CONTRADICTED"
 ADV_STATUS_INSUFFICIENT = "INSUFFICIENT EVIDENCE"
 ADV_STATUS_HUMAN_REVIEW = "NEEDS HUMAN REVIEW"
 
-MATCHING_METHOD_LABEL = "TF-IDF Cosine Similarity + Lexical/Numeric Matching (Non-Neural)"
+MATCHING_METHOD_LABEL = (
+    "TF-IDF Word + Character 3-Gram Cosine + Lexical/Numeric Matching "
+    "(Non-Neural Deterministic Fallback; similarity alone is not factual proof)"
+)
 
 POSITIVE_DIRECTION_TERMS = {"rose", "risen", "grew", "growth", "jumped", "surged", "increased", "higher", "profit", "beat", "approved", "announced"}
 NEGATIVE_DIRECTION_TERMS = {"fell", "fallen", "declined", "dropped", "slumped", "decreased", "lower", "loss", "missed", "denied", "rejected", "halted", "frozen", "cancelled"}
@@ -72,15 +75,21 @@ def _utc_iso(dt: Optional[datetime] = None) -> str:
 
 
 def extract_factual_claims(text: str, max_claims: int = 8) -> List[Dict[str, Any]]:
-    """Split submitted text into discrete factual claims and tag claim categories & figures."""
+    """Split submitted text into unique discrete factual claims and tag claim categories & figures."""
     cleaned = sanitize_untrusted_text(text, max_length=6000)
     raw_sentences = re.split(r"(?<=[.!?])\s+|\n+", cleaned)
     claims: List[Dict[str, Any]] = []
+    seen_norm = set()
 
     for sent in raw_sentences:
         s = sent.strip()
         if len(s) < 15:
             continue
+        norm_s = re.sub(r"\s+", " ", s.lower())
+        if norm_s in seen_norm:
+            continue
+        seen_norm.add(norm_s)
+
         matched_types = [label for label, pat in CLAIM_TYPE_RULES if pat.search(s)]
         if not matched_types and len(raw_sentences) > 1:
             continue
@@ -141,7 +150,19 @@ def chunk_into_passages(source_text: str, target_chars: int = 340, max_passages:
 
 def _tokenize_for_tfidf(text: str) -> List[str]:
     words = re.findall(r"[a-zA-Z0-9%]{2,}", (text or "").lower())
-    return [w for w in words if w not in STOPWORDS]
+    filtered = [w for w in words if w not in STOPWORDS]
+    # Add character 3-grams for morphological/inflection robustness (non-neural)
+    ngrams: List[str] = []
+    for w in filtered:
+        if len(w) >= 5 and w.isalpha():
+            for i in range(len(w) - 2):
+                ngrams.append(f"~{w[i:i+3]}")
+    return filtered + ngrams
+
+
+def _normalize_numeric_str(text: str) -> str:
+    """Normalize comma-formatted numbers (e.g. '10,000' -> '10000') for numeric matching."""
+    return re.sub(r"(?<=\d),(?=\d)", "", (text or "").lower())
 
 
 def compute_tfidf_cosine(query_text: str, candidate_passages: List[str]) -> List[float]:
@@ -372,8 +393,9 @@ def run_advanced_verification(
 
         c_tokens = _extract_tokens(c_text)
         p_lower = best_passage.lower()
+        p_norm_nums = _normalize_numeric_str(best_passage)
         overlap = (sum(1 for t in c_tokens if t in p_lower) / len(c_tokens)) if c_tokens else 0.0
-        num_matched = [n for n in c_nums if n in p_lower]
+        num_matched = [n for n in c_nums if _normalize_numeric_str(n) in p_norm_nums]
         num_ratio = (len(num_matched) / len(c_nums)) if c_nums else 1.0
 
         contradiction_reason = _detect_directional_contradiction(c_text, best_passage)

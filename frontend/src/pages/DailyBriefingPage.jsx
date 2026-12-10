@@ -16,6 +16,7 @@ import {
   formatScore,
   formatSignedPercent,
   formatTimestamp,
+  safeExternalUrl,
 } from '../utils/formatters';
 import { StatusBadge } from '../components/StatusBadge';
 import { DataFreshnessBadge } from '../components/DataFreshnessBadge';
@@ -259,9 +260,9 @@ export function DailyBriefingPage() {
                       </div>
                       <p className="mt-1 font-medium text-slate-800 dark:text-slate-200">{n.headline}</p>
                     </div>
-                    {n.source_url && /^https?:\/\//i.test(n.source_url) && (
+                    {safeExternalUrl(n.source_url) && (
                       <a
-                        href={n.source_url}
+                        href={safeExternalUrl(n.source_url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent-600 hover:underline dark:text-emerald-400"

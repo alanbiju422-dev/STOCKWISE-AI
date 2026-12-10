@@ -81,3 +81,37 @@ class ForecastEvaluation(Base):
     outcome_summary = Column(Text, nullable=False, default="Pending completion of four-week horizon.")
 
     forecast = relationship("ForecastRecord", back_populates="evaluation")
+
+
+class CalibrationRun(Base):
+    """Stores leakage-free walk-forward backtest and probability calibration snapshots."""
+
+    __tablename__ = "calibration_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    created_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False, index=True)
+    lookback_range = Column(String(16), nullable=False, default="2Y")
+    horizon_trading_days = Column(Integer, nullable=False, default=20)
+    calibration_method = Column(String(40), nullable=False, default="PLATT_SCALING")
+    is_calibrated = Column(Boolean, nullable=False, default=False)
+    calibration_reason = Column(Text, nullable=False)
+
+    total_observations = Column(Integer, nullable=False, default=0)
+    train_observations = Column(Integer, nullable=False, default=0)
+    oos_observations = Column(Integer, nullable=False, default=0)
+
+    platt_a = Column(Float, nullable=True)
+    platt_b = Column(Float, nullable=True)
+    isotonic_bins_json = Column(Text, nullable=False, default="[]")
+
+    uncalibrated_brier = Column(Float, nullable=True)
+    calibrated_brier = Column(Float, nullable=True)
+    mae = Column(Float, nullable=True)
+    rmse = Column(Float, nullable=True)
+    directional_accuracy_pct = Column(Float, nullable=True)
+    prediction_coverage_pct = Column(Float, nullable=True)
+
+    reliability_curve_json = Column(Text, nullable=False, default="[]")
+    per_symbol_metrics_json = Column(Text, nullable=False, default="{}")
+    period_metrics_json = Column(Text, nullable=False, default="[]")
+    assumptions_json = Column(Text, nullable=False, default="[]")

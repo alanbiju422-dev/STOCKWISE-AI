@@ -12,7 +12,12 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { SUPPORTED_STOCK_LIST, formatScore, formatTimestamp } from '../utils/formatters';
+import {
+  SUPPORTED_STOCK_LIST,
+  formatScore,
+  formatTimestamp,
+  handleRowKeyDown,
+} from '../utils/formatters';
 import { StatusBadge } from '../components/StatusBadge';
 import { EmptyPanel, ErrorPanel, LoadingPanel } from '../components/StateFeedback';
 
@@ -76,6 +81,32 @@ function AgentColumnCard({ agent, accent }) {
                     <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">{ref.summary}</p>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {agent.extra?.rebuttal_round_2 && (
+            <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/40 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/25">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                Round 2 Cross-Examination Rebuttal
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-indigo-950/90 dark:text-indigo-200/90">
+                {agent.extra.rebuttal_round_2}
+              </p>
+            </div>
+          )}
+
+          {agent.extra?.data_availability_manifest && (
+            <div className="rounded-lg border border-slate-200/80 bg-slate-50/60 p-2.5 text-[11px] dark:border-slate-800 dark:bg-slate-950/50">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Data Availability Manifest
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[10px] text-slate-600 dark:text-slate-400">
+                <span>Quote: {agent.extra.data_availability_manifest.quote_status}</span>
+                <span>Fund: {agent.extra.data_availability_manifest.fundamentals_status}</span>
+                <span>Hist: {agent.extra.data_availability_manifest.history_status}</span>
+                <span>Verified Claims: {agent.extra.data_availability_manifest.verified_claims_count}</span>
+                <span>Passage Sessions: {agent.extra.data_availability_manifest.verified_passage_sessions_count}</span>
               </div>
             </div>
           )}
@@ -376,8 +407,12 @@ export function DebatePage() {
                 {sessions.map((item) => (
                   <tr
                     key={item.id}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Open debate session ${item.id} for ${item.stock_symbol}`}
                     onClick={() => handleOpenSaved(item.id)}
-                    className={`cursor-pointer transition ${
+                    onKeyDown={handleRowKeyDown(() => handleOpenSaved(item.id))}
+                    className={`cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600 ${
                       activeSession?.id === item.id
                         ? 'bg-emerald-50/50 dark:bg-emerald-950/25'
                         : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'

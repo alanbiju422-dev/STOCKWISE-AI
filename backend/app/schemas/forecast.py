@@ -56,3 +56,35 @@ class AccountabilitySummaryResponse(BaseModel):
     mean_brier_score: Optional[float] = None
     calibration_note: str
     forecasts: List[ForecastResponse]
+
+
+class ReliabilityBinItem(BaseModel):
+    bin_label: str
+    count: int
+    mean_predicted_prob: float
+    empirical_outperform_rate: float
+
+
+class CalibrationBacktestResponse(BaseModel):
+    id: int
+    created_at: str
+    lookback_range: str
+    horizon_trading_days: int
+    calibration_method: str
+    is_calibrated: bool
+    calibration_reason: str
+    total_observations: int
+    train_observations: int
+    oos_observations: int
+    platt_a: Optional[float] = None
+    platt_b: Optional[float] = None
+    uncalibrated_brier: Optional[float] = None
+    calibrated_brier: Optional[float] = None
+    mae: Optional[float] = None
+    rmse: Optional[float] = None
+    directional_accuracy_pct: Optional[float] = None
+    prediction_coverage_pct: Optional[float] = None
+    reliability_curve: List[ReliabilityBinItem]
+    per_symbol_metrics: Dict[str, Any]
+    period_metrics: List[Dict[str, Any]]
+    assumptions: List[str]

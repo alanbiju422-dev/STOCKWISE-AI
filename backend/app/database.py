@@ -1,11 +1,12 @@
 """Dual SQLite (local) & PostgreSQL (Render) SQLAlchemy engine and session management.
 
-Database rules:
+Database guarantees:
 - Uses SQLite automatically when DATABASE_URL is omitted or blank.
+- Enforces SQLite PRAGMA foreign_keys=ON on every connection.
 - Normalizes Render PostgreSQL URLs (postgres:// or postgresql:// -> postgresql+psycopg2://).
 - Adds SSL requirement automatically for Render external *.render.com PostgreSQL hosts if sslmode is unset.
 - Enables pool_pre_ping and conservative pool sizing on PostgreSQL for Render Free Tier reliability.
-- Uses idempotent Base.metadata.create_all() so restarts never delete existing PostgreSQL or SQLite records.
+- Preserves existing SQLite and PostgreSQL records across upgrades and supports Alembic migrations.
 """
 
 import logging
@@ -13,7 +14,7 @@ import time
 from typing import Any, Dict, Generator, Optional, Tuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
@@ -32,17 +33,14 @@ def normalize_database_url(raw_url: Optional[str]) -> str:
 
     cleaned = raw_url.strip()
 
-    # Handle SQLite URLs directly
     if cleaned.startswith("sqlite:"):
         return cleaned
 
-    # Normalize Render/Heroku legacy 'postgres://' and standard 'postgresql://' to psycopg2 driver
     if cleaned.startswith("postgres://"):
         cleaned = "postgresql+psycopg2://" + cleaned[len("postgres://") :]
     elif cleaned.startswith("postgresql://"):
         cleaned = "postgresql+psycopg2://" + cleaned[len("postgresql://") :]
 
-    # If connecting to an external Render PostgreSQL host (*.render.com), ensure sslmode is set
     if cleaned.startswith("postgresql"):
         parts = urlsplit(cleaned)
         hostname = (parts.hostname or "").lower()
@@ -80,7 +78,6 @@ def get_engine_kwargs(database_url: str) -> Dict[str, Any]:
             "future": True,
         }
 
-    # PostgreSQL configuration tuned for Render Free PostgreSQL stability across idle periods
     return {
         "pool_pre_ping": True,
         "pool_recycle": 300,
@@ -91,12 +88,26 @@ def get_engine_kwargs(database_url: str) -> Dict[str, Any]:
     }
 
 
+def _attach_sqlite_foreign_keys_pragma(target_engine: Engine) -> None:
+    """Enforce SQLite PRAGMA foreign_keys=ON on every connection."""
+    @event.listens_for(target_engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, _connection_record):  # type: ignore[no-untyped-def]
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+        finally:
+            cursor.close()
+
+
 def build_engine(raw_database_url: Optional[str] = None) -> Engine:
     """Construct a SQLAlchemy engine using normalized URL and dialect-appropriate pool settings."""
     normalized = normalize_database_url(
         raw_database_url if raw_database_url is not None else settings.database_url
     )
-    return create_engine(normalized, **get_engine_kwargs(normalized))
+    eng = create_engine(normalized, **get_engine_kwargs(normalized))
+    if normalized.startswith("sqlite:"):
+        _attach_sqlite_foreign_keys_pragma(eng)
+    return eng
 
 
 DATABASE_URL = normalize_database_url(settings.database_url)
@@ -123,11 +134,34 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+def _ensure_backward_compatible_columns(target_engine: Engine) -> None:
+    """Non-destructively add newly introduced nullable columns to pre-existing databases.
+
+    Full versioned schema management is provided via Alembic (`alembic upgrade head`).
+    This guard ensures existing local SQLite databases opened directly without running Alembic
+    do not crash on newly added nullable columns.
+    """
+    inspector = inspect(target_engine)
+    tables = set(inspector.get_table_names())
+
+    additive_columns = [
+        ("research_history", "risk_level", "VARCHAR(32)"),
+        ("document_integrity_records", "firewall_decision_id", "INTEGER"),
+    ]
+    with target_engine.begin() as conn:
+        for table_name, col_name, col_type in additive_columns:
+            if table_name not in tables:
+                continue
+            existing_cols = {c["name"] for c in inspector.get_columns(table_name)}
+            if col_name not in existing_cols:
+                conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"))
+                logger.info("Applied non-destructive column upgrade: %s.%s", table_name, col_name)
+
+
 def init_db(max_attempts: int = 5, retry_delay_seconds: float = 2.0) -> bool:
     """Import ORM models and idempotently create missing tables with startup retry handling.
 
-    Safe on restarts: SQLAlchemy create_all() emits CREATE TABLE IF NOT EXISTS and preserves
-    existing PostgreSQL and SQLite data.
+    Safe on restarts: preserves all existing PostgreSQL and SQLite data.
     """
     global _last_db_init_error
     from app.models import (  # noqa: F401
@@ -146,6 +180,7 @@ def init_db(max_attempts: int = 5, retry_delay_seconds: float = 2.0) -> bool:
     for attempt in range(1, attempts + 1):
         try:
             Base.metadata.create_all(bind=engine)
+            _ensure_backward_compatible_columns(engine)
             _last_db_init_error = None
             logger.info("Database schema verified successfully using %s engine.", DATABASE_ENGINE)
             return True

@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import relationship
 
 from app.database import Base
 
@@ -29,6 +30,7 @@ class MarketShockEvent(Base):
         Integer,
         ForeignKey("firewall_decisions.id", ondelete="SET NULL"),
         nullable=True,
+        index=True,
     )
     document_sha256 = Column(String(64), nullable=True)
     firewall_action = Column(String(32), nullable=False)
@@ -40,3 +42,5 @@ class MarketShockEvent(Base):
     after_snapshot_json = Column(Text, nullable=False, default="{}")
     impact_explanation = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False, index=True)
+
+    firewall_decision = relationship("FirewallDecision", foreign_keys=[firewall_decision_id])

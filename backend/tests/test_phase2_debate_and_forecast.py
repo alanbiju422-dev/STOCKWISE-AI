@@ -164,16 +164,25 @@ def test_four_week_forecast_and_accountability_evaluation(client, db_session, mo
     assert acc_before["directional_accuracy_pct"] is None
     assert acc_before["mean_brier_score"] is None
 
-    # Simulate elapsed 28-day horizons in DB and evaluate against higher stock quotes
+    # Simulate elapsed 28-day horizons in DB and evaluate against exact historical due-date closes (B7)
     past_due = datetime.now(timezone.utc) - timedelta(days=2)
     for row in db_session.query(ForecastRecord).filter(ForecastRecord.id.in_(created_ids)).all():
         row.evaluation_due_at = past_due
     db_session.commit()
 
+    # Prove evaluate_due_forecasts NEVER uses live quote fallback — raise if get_stock_quote is touched
+    def _fail_live_quote(*a, **kw):
+        raise AssertionError("evaluate_due_forecasts must not use live get_stock_quote for historical due dates!")
+
+    monkeypatch.setattr(forecast_engine, "get_stock_quote", _fail_live_quote)
     monkeypatch.setattr(
         forecast_engine,
-        "get_stock_quote",
-        lambda sym, **kw: _make_quote(sym, 24100.0 if sym == "^NSEI" else 1850.0),
+        "get_historical_close_for_date",
+        lambda sym, target_dt, db=None: (
+            24100.0 if sym == "^NSEI" else 1850.0,
+            target_dt.strftime("%Y-%m-%d"),
+            f"Exact close on {target_dt.strftime('%Y-%m-%d')}.",
+        ),
     )
 
     eval_resp = client.post("/api/forecast/evaluate-due")

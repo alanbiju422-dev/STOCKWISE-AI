@@ -1,0 +1,144 @@
+"""Tracked Job Runner for Daily Briefings & Due-Forecast Evaluations (Phase I).
+
+Provides idempotent execution, duplicate-same-day prevention, and structured failure logging
+persisted in `job_run_logs`.
+Honesty note: Render Free Web Services sleep after ~15 minutes of inactivity and do not support
+reliable in-process cron loops. Invoke these endpoints either manually or via an external cron
+trigger (e.g., GitHub Actions / Render Cron Job) using `X-Stockwise-Token` when configured.
+"""
+
+from datetime import datetime, timezone
+import logging
+from typing import Any, Dict, List
+
+from sqlalchemy.orm import Session
+
+from app.models.intelligence import JobRunLog
+from app.services.daily_briefing import generate_daily_briefing
+from app.services.forecast_engine import evaluate_due_forecasts
+
+logger = logging.getLogger("stockwise.jobs")
+
+SUPPORTED_JOBS = {"daily_briefing", "evaluate_due_forecasts"}
+
+
+def _utc_iso(dt: datetime) -> str:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat()
+
+
+def run_tracked_job(
+    db: Session,
+    job_name: str,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Execute a tracked job once per UTC date (unless force=True) with failure logging."""
+    normalized = (job_name or "").strip().lower()
+    if normalized not in SUPPORTED_JOBS:
+        raise ValueError(f"Unsupported job '{job_name}'. Supported: {', '.join(sorted(SUPPORTED_JOBS))}.")
+
+    now = datetime.now(timezone.utc)
+    base_key = now.strftime("%Y-%m-%d")
+    run_key = f"{base_key}-force-{now.strftime('%H%M%S')}" if force else base_key
+
+    existing = (
+        db.query(JobRunLog)
+        .filter(
+            JobRunLog.job_name == normalized,
+            JobRunLog.run_key == base_key,
+            JobRunLog.status == "SUCCESS",
+        )
+        .first()
+    )
+    if existing and not force:
+        return {
+            "id": existing.id,
+            "job_name": normalized,
+            "run_key": base_key,
+            "status": "SKIPPED_DUPLICATE",
+            "summary": (
+                f"Job '{normalized}' already completed successfully for {base_key} UTC "
+                f"(run #{existing.id}). Pass force=true to execute an explicit override."
+            ),
+            "error_message": None,
+            "started_at": _utc_iso(existing.started_at),
+            "completed_at": _utc_iso(existing.completed_at),
+        }
+
+    started = now
+    error_msg = None
+    try:
+        if normalized == "daily_briefing":
+            briefing = generate_daily_briefing(db=db, force_refresh=True)
+            summary = f"Generated Daily Briefing #{briefing['id']} for {briefing['briefing_date']}."
+        else:
+            count = evaluate_due_forecasts(db=db)
+            summary = f"Evaluated {count} due forecast(s) against historical due-date closing prices."
+        status = "SUCCESS"
+    except Exception as exc:
+        logger.error("Tracked job '%s' failed (%s)", normalized, exc.__class__.__name__)
+        status = "FAILED"
+        error_msg = f"Job execution failed ({exc.__class__.__name__})."
+        summary = f"Job '{normalized}' failed during execution."
+
+    completed = datetime.now(timezone.utc)
+    # If an earlier FAILED row exists for the same (job_name, run_key), update it cleanly
+    prior = (
+        db.query(JobRunLog)
+        .filter(JobRunLog.job_name == normalized, JobRunLog.run_key == run_key)
+        .first()
+    )
+    if prior:
+        prior.status = status
+        prior.summary = summary
+        prior.error_message = error_msg
+        prior.started_at = started
+        prior.completed_at = completed
+        row = prior
+    else:
+        row = JobRunLog(
+            job_name=normalized,
+            run_key=run_key,
+            status=status,
+            summary=summary,
+            error_message=error_msg,
+            started_at=started,
+            completed_at=completed,
+        )
+        db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    return {
+        "id": row.id,
+        "job_name": row.job_name,
+        "run_key": row.run_key,
+        "status": row.status,
+        "summary": row.summary,
+        "error_message": row.error_message,
+        "started_at": _utc_iso(row.started_at),
+        "completed_at": _utc_iso(row.completed_at),
+    }
+
+
+def list_job_runs(db: Session, limit: int = 25) -> List[Dict[str, Any]]:
+    rows = (
+        db.query(JobRunLog)
+        .order_by(JobRunLog.completed_at.desc(), JobRunLog.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "job_name": r.job_name,
+            "run_key": r.run_key,
+            "status": r.status,
+            "summary": r.summary,
+            "error_message": r.error_message,
+            "started_at": _utc_iso(r.started_at),
+            "completed_at": _utc_iso(r.completed_at),
+        }
+        for r in rows
+    ]

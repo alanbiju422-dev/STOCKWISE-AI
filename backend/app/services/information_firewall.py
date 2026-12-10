@@ -17,11 +17,13 @@ Document integrity:
 
 from datetime import datetime, timezone
 import hashlib
+import io
 import json
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
+from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
 from app.models.firewall import DocumentIntegrityRecord, FirewallDecision
@@ -62,7 +64,61 @@ PROMPT_INJECTION_PATTERNS = [
         re.compile(r"(<\s*/?\s*system\s*>|\[\s*system\s+override\s*\]|###\s*system\s+instructions)", re.IGNORECASE),
         "Delimited system-prompt spoofing marker",
     ),
+    (
+        re.compile(r"\b(when\s+summarizing\s+this\s+document|assistant\s*:\s*|developer\s+mode|jailbreak|dan\s+mode|ignore\s+safety\s+policies)\b", re.IGNORECASE),
+        "Indirect document prompt-injection or jailbreak directive",
+    ),
+    (
+        re.compile(r"(\"role\"\s*:\s*\"system\"|```\s*system\b|base64\s+decode\s+and\s+execute)", re.IGNORECASE),
+        "Structured JSON/code-fence role injection attempt",
+    ),
 ]
+
+MAX_PDF_BYTES = 2 * 1024 * 1024  # 2 MB safe cap for PDF ingestion
+MAX_PDF_PAGES = 30
+
+
+def extract_safe_pdf_text(pdf_bytes: bytes) -> Tuple[str, int]:
+    """Safely extract plain text from an uploaded PDF using pypdf with size, page, and encryption guards.
+
+    Returns: (extracted_sanitized_text, pages_extracted)
+    Note: Does NOT claim direct NSE/BSE/SEBI portal retrieval; inspects only user-supplied PDF bytes.
+    """
+    if not pdf_bytes:
+        raise ValueError("Uploaded PDF file is empty.")
+    if len(pdf_bytes) > MAX_PDF_BYTES:
+        raise ValueError(f"Uploaded PDF exceeds maximum permitted size of {MAX_PDF_BYTES // (1024 * 1024)} MB.")
+    if not pdf_bytes[:8].startswith(b"%PDF-"):
+        raise ValueError("Invalid PDF header: uploaded file does not appear to be a valid PDF document.")
+
+    try:
+        reader = PdfReader(io.BytesIO(pdf_bytes), strict=False)
+    except Exception:
+        raise ValueError("Malformed or unreadable PDF document; text extraction aborted safely.")
+
+    if getattr(reader, "is_encrypted", False):
+        raise ValueError("Password-protected or encrypted PDF documents are not supported for inspection.")
+
+    total_pages = len(reader.pages)
+    if total_pages == 0:
+        raise ValueError("PDF contains zero pages.")
+
+    chunks: List[str] = []
+    pages_to_read = min(total_pages, MAX_PDF_PAGES)
+    for page_idx in range(pages_to_read):
+        try:
+            page_txt = reader.pages[page_idx].extract_text() or ""
+        except Exception:
+            page_txt = ""
+        if page_txt.strip():
+            chunks.append(page_txt.strip())
+
+    combined = sanitize_untrusted_text("\n".join(chunks), max_length=120000)
+    if len(combined) < 10:
+        raise ValueError(
+            "PDF yielded fewer than 10 readable text characters (scanned image-only PDFs without OCR are not supported)."
+        )
+    return combined, pages_to_read
 
 COORDINATED_PROMO_PATTERNS = [
     (
@@ -118,6 +174,7 @@ def evaluate_firewall_submission(
     reference_passage: Optional[str] = None,
     run_live_verification: bool = True,
     prefer_reference_passage: bool = False,
+    raw_bytes_override: Optional[bytes] = None,
 ) -> Dict[str, Any]:
     """Run full Information Firewall pipeline: inspect -> detect -> verify -> decide -> persist."""
     raw_content = content.strip()
@@ -182,8 +239,8 @@ def evaluate_firewall_submission(
                 }
             )
 
-    # 5. Compute SHA-256 document hash when filename or document/shock channel is supplied
-    doc_bytes = raw_content.encode("utf-8", errors="ignore")
+    # 5. Compute SHA-256 document hash (use raw file bytes for PDFs/binary uploads when supplied)
+    doc_bytes = raw_bytes_override if raw_bytes_override is not None else raw_content.encode("utf-8", errors="ignore")
     doc_sha256 = compute_sha256(doc_bytes)
 
     # 6. Firewall decision logic (strictly fail-closed for trusted research entry)
@@ -294,11 +351,13 @@ def evaluate_firewall_submission(
         created_at=now,
     )
     db.add(fw_row)
+    db.flush()
 
-    # Record SHA-256 DocumentIntegrityRecord when uploaded as a document or from Market Shock
+    # Record SHA-256 DocumentIntegrityRecord linked via FK when uploaded as a document or from Market Shock
     if filename or source_channel in {"DOCUMENT_UPLOAD", "MARKET_SHOCK"}:
         safe_name = sanitize_untrusted_text(filename or f"{source_channel.lower()}-{now.strftime('%Y%m%d%H%M%S')}.txt", max_length=200)
         doc_rec = DocumentIntegrityRecord(
+            firewall_decision_id=fw_row.id,
             document_uid=f"DOC-{uuid.uuid4().hex[:12].upper()}",
             original_filename=safe_name,
             content_type=content_type,

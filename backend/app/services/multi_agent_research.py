@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models.debate import AgentAnalysis, ResearchSession
 from app.models.evidence import EvidenceClaim
-from app.models.firewall import FirewallDecision
+from app.models.firewall import FirewallDecision, VerificationSession
 from app.services.research_engine import run_stock_research
 from app.utils.constants import EDUCATIONAL_DISCLAIMER, STATUS_VERIFIED, SUPPORTED_STOCKS
 
@@ -178,6 +178,31 @@ def _gather_grounded_evidence(db: Session, symbol: str, force_refresh: bool = Fa
             }
         )
 
+    # Passage-level VerificationSessions (Phase E integration)
+    ver_sessions = (
+        db.query(VerificationSession)
+        .filter(VerificationSession.related_symbol == symbol)
+        .order_by(VerificationSession.created_at.desc(), VerificationSession.id.desc())
+        .limit(6)
+        .all()
+    )
+    ver_verified_count = 0
+    for vs in ver_sessions:
+        if vs.overall_status in {"VERIFIED", "PARTIALLY VERIFIED"}:
+            ver_verified_count += 1
+            evidence_pool.append(
+                {
+                    "ref_id": f"EV-VERSESS-{vs.id}",
+                    "category": "Passage Verification Session",
+                    "summary": (
+                        f"{vs.submitted_text[:150]} "
+                        f"(Quality {vs.evidence_quality_score:.0f}/100, {vs.overall_status})"
+                    ),
+                    "source": vs.publisher or vs.source_url or "Verified passage",
+                    "trust_status": vs.overall_status,
+                }
+            )
+
     # Quarantined / Rejected items — tracked strictly for Chief Judge rejection awareness, NEVER as trusted proof
     blocked_fw = (
         db.query(FirewallDecision)
@@ -217,6 +242,25 @@ def _gather_grounded_evidence(db: Session, symbol: str, force_refresh: bool = Fa
                 "reason": claim.verification_explanation[:160],
             }
         )
+    for vs in ver_sessions:
+        if vs.overall_status in {"CONTRADICTED", "INSUFFICIENT EVIDENCE", "NEEDS HUMAN REVIEW"}:
+            rejected_or_quarantined.append(
+                {
+                    "label": f"Passage Session #{vs.id} [{vs.overall_status}]",
+                    "summary": vs.submitted_text[:140],
+                    "reason": vs.summary_explanation[:160],
+                }
+            )
+
+    data_manifest = {
+        "quote_status": quote.get("data_status", "UNAVAILABLE"),
+        "fundamentals_status": fundamentals.get("data_status", "UNAVAILABLE"),
+        "history_status": risk.get("data_status", "UNAVAILABLE"),
+        "verified_claims_count": len(verified_claims),
+        "verified_passage_sessions_count": ver_verified_count,
+        "firewall_accepted_count": len(accepted_fw),
+        "blocked_or_unverified_count": len(rejected_or_quarantined),
+    }
 
     return {
         "symbol": symbol,
@@ -229,6 +273,7 @@ def _gather_grounded_evidence(db: Session, symbol: str, force_refresh: bool = Fa
         "research_score": rscore,
         "evidence_pool": evidence_pool,
         "rejected_or_quarantined": rejected_or_quarantined,
+        "data_availability_manifest": data_manifest,
     }
 
 
@@ -683,7 +728,7 @@ def _try_gemini_judge_refinement(
         with httpx.Client(timeout=settings.http_timeout_seconds) as client:
             resp = client.post(
                 endpoint,
-                params={"key": settings.gemini_api_key},
+                headers={"x-goog-api-key": settings.gemini_api_key.strip()},
                 json={
                     "contents": [{"parts": [{"text": prompt}]}],
                     "generationConfig": {"temperature": 0.2, "maxOutputTokens": 280},
@@ -708,12 +753,47 @@ def _try_gemini_judge_refinement(
     return False, judge
 
 
+def _run_rebuttal_round(
+    ctx: Dict[str, Any],
+    bull: Dict[str, Any],
+    bear: Dict[str, Any],
+    risk_agent: Dict[str, Any],
+) -> None:
+    """Round 2 Cross-Examination: Bull directly challenges Bear's lead risk and Bear challenges Bull's lead catalyst."""
+    bear_lead = (bear.get("supporting_arguments") or ["downside valuation caution"])[0]
+    bull_lead = (bull.get("supporting_arguments") or ["constructive franchise resilience"])[0]
+    bull_ref = (bull.get("evidence_references") or [{}])[0].get("ref_id", "EV-QUOTE")
+    bear_ref = (bear.get("evidence_references") or [{}])[0].get("ref_id", "EV-RISK-HIST")
+
+    vol = ctx["risk"].get("historical_volatility_pct")
+    dd = ctx["risk"].get("max_drawdown_pct")
+    overall = ctx["research_score"].get("overall_score")
+
+    bull_rebuttal = (
+        f"Round 2 Rebuttal to Bear ({bear_lead[:110]}): "
+        f"Bull Analyst acknowledges the caution but notes that available constructive indicators "
+        f"(ref [{bull_ref}], composite S = {f'{overall:+.2f}' if overall is not None else 'N/A'}) "
+        "reflect measurable large-cap earnings/trend support rather than speculative hype, provided upcoming filings confirm trajectory."
+    )
+    bear_rebuttal = (
+        f"Round 2 Rebuttal to Bull ({bull_lead[:110]}): "
+        f"Bear Analyst challenges extrapolating current strength without margin of safety, citing "
+        f"ref [{bear_ref}] (realized volatility {f'{vol:.1f}%' if vol is not None else 'N/A'}, "
+        f"6M max drawdown {f'{dd:.1f}%' if dd is not None else 'N/A'}) and "
+        f"{len(ctx['rejected_or_quarantined'])} blocked/unverified item(s) excluded from trusted conclusions."
+    )
+
+    bull.setdefault("extra", {})["rebuttal_round_2"] = bull_rebuttal
+    bear.setdefault("extra", {})["rebuttal_round_2"] = bear_rebuttal
+    risk_agent.setdefault("extra", {})["data_availability_manifest"] = ctx.get("data_availability_manifest", {})
+
+
 def run_multi_agent_debate(
     db: Session,
     symbol: str,
     force_refresh: bool = False,
 ) -> Dict[str, Any]:
-    """Execute Bull, Bear, Risk, and Chief Judge debate and persist session in database."""
+    """Execute Round 1 (Bull, Bear, Risk), Round 2 Rebuttal, and Chief Judge synthesis and persist session."""
     if symbol not in SUPPORTED_STOCKS:
         raise ValueError(f"Unsupported stock symbol '{symbol}'.")
 
@@ -722,7 +802,12 @@ def run_multi_agent_debate(
     bull = _run_bull_analyst_deterministic(ctx)
     bear = _run_bear_analyst_deterministic(ctx)
     risk_agent = _run_risk_analyst_deterministic(ctx)
+    _run_rebuttal_round(ctx, bull, bear, risk_agent)
     judge = _run_chief_judge_deterministic(ctx, bull, bear, risk_agent)
+    judge["disagreement_points"].append(
+        f"Round 2 Cross-Examination: Bull countered Bear on [{(bull.get('evidence_references') or [{}])[0].get('ref_id', 'EV-QUOTE')}], "
+        f"while Bear challenged Bull assumptions on [{(bear.get('evidence_references') or [{}])[0].get('ref_id', 'EV-RISK-HIST')}]."
+    )
 
     gemini_used, judge = _try_gemini_judge_refinement(ctx, bull, bear, risk_agent, judge)
     session_mode = "GEMINI_ASSISTED" if gemini_used else "DETERMINISTIC_FALLBACK"

@@ -1,8 +1,9 @@
-"""REST endpoints for AI Research Reports, Research Memory, and Daily Market Briefings (Features 7, 8 & 9)."""
+"""REST endpoints for AI Research Reports (with PDF/MD Export), Research Memory, Daily Briefings, and Tracked Jobs."""
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -18,16 +19,21 @@ from app.services.daily_briefing import (
     get_latest_briefing,
     list_briefings,
 )
+from app.services.job_runner import list_job_runs, run_tracked_job
 from app.services.report_generator import (
     generate_structured_research_report,
     list_reports,
+    render_report_markdown,
+    render_report_pdf,
     serialize_report,
 )
 from app.services.research_memory import get_research_memory_for_stock
+from app.utils.access_control import require_mutation_access
 from app.utils.constants import SUPPORTED_STOCKS
+from app.utils.rate_limit import rate_limit_expensive
 from app.utils.security import validate_stock_symbol
 
-router = APIRouter(tags=["Reports, Memory & Daily Briefing"])
+router = APIRouter(tags=["Reports, Memory, Briefing & Jobs"])
 
 
 # --- Feature 7: AI Research Reports ---
@@ -57,7 +63,43 @@ def get_report_detail(
     return ResearchReportResponse(**serialize_report(row))
 
 
-@router.post("/reports/{symbol}", response_model=ResearchReportResponse, status_code=201)
+@router.get("/reports/detail/{report_id}/export")
+def export_report_file(
+    report_id: int,
+    format: str = Query(default="pdf", description="Export format: pdf or md"),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Export a stored 16-section research dossier as a genuine server-rendered PDF or Markdown file."""
+    row = db.query(ResearchReport).filter(ResearchReport.id == report_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Research report #{report_id} not found.")
+    report_dict = serialize_report(row)
+    fmt = format.strip().lower()
+    if fmt == "md":
+        md_bytes = render_report_markdown(report_dict).encode("utf-8")
+        filename = f"STOCKWISE-Report-{row.stock_symbol}-{row.id}.md"
+        return Response(
+            content=md_bytes,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    if fmt == "pdf":
+        pdf_bytes = render_report_pdf(report_dict)
+        filename = f"STOCKWISE-Report-{row.stock_symbol}-{row.id}.pdf"
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    raise HTTPException(status_code=400, detail="Unsupported export format. Use 'pdf' or 'md'.")
+
+
+@router.post(
+    "/reports/{symbol}",
+    response_model=ResearchReportResponse,
+    status_code=201,
+    dependencies=[Depends(rate_limit_expensive)],
+)
 def create_research_report(
     symbol: str,
     refresh: bool = Query(default=False),
@@ -93,7 +135,12 @@ def get_stock_memory(
 
 # --- Feature 9: Daily AI Market Briefing ---
 
-@router.post("/briefing/generate", response_model=DailyBriefingResponse, status_code=201)
+@router.post(
+    "/briefing/generate",
+    response_model=DailyBriefingResponse,
+    status_code=201,
+    dependencies=[Depends(rate_limit_expensive)],
+)
 def create_daily_briefing(
     refresh: bool = Query(default=False),
     db: Session = Depends(get_db),
@@ -116,3 +163,30 @@ def fetch_briefing_history(
 ) -> List[DailyBriefingResponse]:
     """List past persisted Daily Market Briefings."""
     return [DailyBriefingResponse(**item) for item in list_briefings(db=db, limit=limit)]
+
+
+# --- Phase I: Idempotent Scheduled / Manual Job Triggers ---
+
+@router.post(
+    "/jobs/run",
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
+)
+def trigger_tracked_job(
+    job_name: str = Query(..., description="daily_briefing | evaluate_due_forecasts"),
+    force: bool = Query(default=False, description="Allow overriding same-day duplicate prevention"),
+    db: Session = Depends(get_db),
+) -> Dict[str, object]:
+    """Execute a tracked job with same-day duplicate prevention and failure audit logging."""
+    try:
+        return run_tracked_job(db=db, job_name=job_name, force=force)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/jobs/history")
+def get_tracked_job_history(
+    limit: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> List[Dict[str, object]]:
+    """List recent manual or external-cron job run audit entries."""
+    return list_job_runs(db=db, limit=limit)

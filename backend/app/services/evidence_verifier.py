@@ -10,6 +10,7 @@ Design guarantees:
 
 from datetime import datetime, timezone
 import json
+import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin
@@ -28,8 +29,14 @@ from app.utils.constants import (
     STATUS_VERIFIED,
     SUPPORTED_STOCKS,
 )
-from app.utils.security import URLInspectionResult, inspect_source_url, sanitize_untrusted_text
+from app.utils.security import (
+    URLInspectionResult,
+    build_ssrf_safe_httpx_client,
+    inspect_source_url,
+    sanitize_untrusted_text,
+)
 
+logger = logging.getLogger("stockwise.evidence")
 settings = get_settings()
 
 MAX_FETCH_BYTES = 512 * 1024  # 512 KB cap to prevent memory exhaustion on external fetches
@@ -90,7 +97,7 @@ def _fetch_external_source(url: str) -> Tuple[bool, Optional[str], Optional[str]
         current_url = url
         raw_bytes: Optional[bytes] = None
 
-        with httpx.Client(
+        with build_ssrf_safe_httpx_client(
             timeout=settings.http_timeout_seconds,
             follow_redirects=False,
             headers=headers,
@@ -169,9 +176,11 @@ def _fetch_external_source(url: str) -> Tuple[bool, Optional[str], Optional[str]
     except httpx.TimeoutException:
         return False, None, None, f"Timed out after {settings.http_timeout_seconds}s while attempting to access the source URL."
     except httpx.RequestError as exc:
+        logger.warning("External source request failed (%s)", exc.__class__.__name__)
         return False, None, None, f"Could not reach source URL ({exc.__class__.__name__})."
     except Exception as exc:
-        return False, None, None, f"Unexpected error retrieving external source: {exc}"
+        logger.warning("Unexpected error retrieving external source (%s)", exc.__class__.__name__)
+        return False, None, None, "Unexpected error retrieving external source."
 
 
 def _evaluate_corroboration(claim_text: str, source_text: str) -> Dict[str, Any]:

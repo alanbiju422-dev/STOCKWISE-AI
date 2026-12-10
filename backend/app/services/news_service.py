@@ -12,18 +12,22 @@ Never present sample demonstration news as live real-world news.
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
+import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote_plus
-import xml.etree.ElementTree as ET
 
+from defusedxml import ElementTree as ET
 import httpx
 
 from app.config import get_settings
 from app.utils.constants import SUPPORTED_STOCKS
 from app.utils.security import inspect_source_url, sanitize_untrusted_text
 
+logger = logging.getLogger("stockwise.news")
 settings = get_settings()
+
+MAX_RSS_BYTES = 1024 * 1024  # 1 MB safe XML feed size cap
 
 _NEWS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 NEWS_CACHE_TTL_SECONDS = 300
@@ -125,9 +129,9 @@ def _fetch_from_newsapi(symbol: str, limit: int = 5) -> List[Dict[str, Any]]:
         "language": "en",
         "sortBy": "publishedAt",
         "pageSize": limit,
-        "apiKey": settings.news_api_key,
     }
-    with httpx.Client(timeout=settings.http_timeout_seconds) as client:
+    headers = {"X-Api-Key": settings.news_api_key.strip()}
+    with httpx.Client(timeout=settings.http_timeout_seconds, headers=headers) as client:
         resp = client.get(url, params=params)
         resp.raise_for_status()
         data = resp.json()
@@ -171,7 +175,8 @@ def _fetch_from_google_news_rss(symbol: str, limit: int = 5) -> List[Dict[str, A
     with httpx.Client(timeout=settings.http_timeout_seconds, follow_redirects=True, headers=headers) as client:
         resp = client.get(rss_url)
         resp.raise_for_status()
-        xml_content = resp.text
+        raw_bytes = resp.content[:MAX_RSS_BYTES]
+        xml_content = raw_bytes.decode("utf-8", errors="ignore")
 
     root = ET.fromstring(xml_content)
     channel = root.find("channel")
@@ -267,10 +272,20 @@ def get_market_news(
     now_iso = datetime.now(timezone.utc).isoformat()
 
     if collected:
-        # Sort newest first when ISO dates exist
-        collected.sort(key=lambda x: x.get("published_at") or "", reverse=True)
+        # Deduplicate repeated headlines across symbols/feeds cleanly before sorting
+        deduped: List[Dict[str, Any]] = []
+        seen_keys = set()
+        for item in collected:
+            norm_key = (
+                item.get("related_stock"),
+                (item.get("headline") or "").strip().lower(),
+            )
+            if norm_key not in seen_keys:
+                seen_keys.add(norm_key)
+                deduped.append(item)
+        deduped.sort(key=lambda x: x.get("published_at") or "", reverse=True)
         payload = {
-            "items": collected,
+            "items": deduped,
             "feed_mode": "LIVE",
             "is_sample_fallback": False,
             "provider": provider_used,

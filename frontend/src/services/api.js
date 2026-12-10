@@ -74,9 +74,18 @@ async function request(path, options = {}) {
   const url = `${API_PREFIX}${path}`;
   const controller = new AbortController();
 
+  // Attach optional controlled demo token when user configured one in sessionStorage (never hardcoded)
+  let demoToken = '';
+  try {
+    demoToken = (typeof window !== 'undefined' && window.sessionStorage?.getItem('stockwise_demo_token')) || '';
+  } catch {
+    demoToken = '';
+  }
+
   // Only attach Content-Type when sending a request body to avoid unnecessary CORS preflights on GET requests
   const requestHeaders = {
     ...(fetchOptions.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(demoToken ? { 'X-Stockwise-Token': demoToken } : {}),
     ...headers,
   };
 
@@ -212,24 +221,12 @@ async function request(path, options = {}) {
 export const api = {
   getHealth: () => request('/health'),
 
-  getSupportedStocks: () => request('/stocks'),
-
   getMarketOverview: (refresh = false) =>
     request(`/stocks/overview?refresh=${refresh ? 'true' : 'false'}`),
-
-  getStockQuote: (symbol, refresh = false) =>
-    request(`/stocks/${encodeURIComponent(symbol)}?refresh=${refresh ? 'true' : 'false'}`),
 
   getStockHistory: (symbol, range = '3M', refresh = false) =>
     request(
       `/stocks/${encodeURIComponent(symbol)}/history?range=${encodeURIComponent(range)}&refresh=${
-        refresh ? 'true' : 'false'
-      }`
-    ),
-
-  getStockRisk: (symbol, range = '6M', refresh = false) =>
-    request(
-      `/stocks/${encodeURIComponent(symbol)}/risk?range=${encodeURIComponent(range)}&refresh=${
         refresh ? 'true' : 'false'
       }`
     ),
@@ -263,9 +260,6 @@ export const api = {
     return request(`/evidence/claims?${params.toString()}`);
   },
 
-  getVerificationHistory: (limit = 50) =>
-    request(`/evidence/history?limit=${limit}`),
-
   getManipulationDemos: () => request('/evidence/manipulation-demos'),
 
   getMarketNews: (symbol = '', refresh = false) => {
@@ -274,7 +268,7 @@ export const api = {
     return request(`/news?${params.toString()}`);
   },
 
-  // --- Phase 2: Multi-Agent Research Debate ---
+  // --- Multi-Agent Research Debate ---
   runDebate: (symbol, refresh = false) =>
     request(`/debate/${encodeURIComponent(symbol)}`, {
       method: 'POST',
@@ -289,7 +283,7 @@ export const api = {
 
   getDebateSessionDetail: (sessionId) => request(`/debate/sessions/${sessionId}`),
 
-  // --- Phase 2: Four-Week Forecasting & Accountability ---
+  // --- Four-Week Forecasting, Walk-Forward Backtest & Accountability ---
   generateForecast: (symbol, refresh = false) =>
     request(`/forecast/${encodeURIComponent(symbol)}?refresh=${refresh ? 'true' : 'false'}`, {
       method: 'POST',
@@ -306,7 +300,15 @@ export const api = {
       method: 'POST',
     }),
 
-  // --- Phase 2: Advanced Passage Evidence & Information Firewall ---
+  runWalkForwardBacktest: (lookback = '2Y', refresh = false) =>
+    request(
+      `/forecast/backtest?lookback=${encodeURIComponent(lookback)}&refresh=${refresh ? 'true' : 'false'}`,
+      { method: 'POST' }
+    ),
+
+  getLatestCalibration: () => request('/forecast/calibration'),
+
+  // --- Advanced Passage Evidence, Information Firewall & Safe PDF Upload ---
   verifyPassages: ({ submitted_text, source_url, reference_passage, related_symbol }) =>
     request('/firewall/verify-passages', {
       method: 'POST',
@@ -345,6 +347,17 @@ export const api = {
       }),
     }),
 
+  inspectPdfDocument: ({ filename, content_base64, source_url, related_symbol }) =>
+    request('/firewall/inspect-pdf', {
+      method: 'POST',
+      body: JSON.stringify({
+        filename,
+        content_base64,
+        source_url: source_url || null,
+        related_symbol: related_symbol || null,
+      }),
+    }),
+
   getFirewallDecisions: (action = '', limit = 40) => {
     const params = new URLSearchParams({ limit: String(limit) });
     if (action) params.set('action', action);
@@ -354,7 +367,7 @@ export const api = {
   getDocumentIntegrityRecords: (limit = 30) =>
     request(`/firewall/documents?limit=${limit}`),
 
-  // --- Phase 2: Live Market Shock Simulator ---
+  // --- Live Market Shock Simulator ---
   getShockScenarios: () => request('/shock/scenarios'),
 
   simulateMarketShock: (payload) =>
@@ -365,7 +378,7 @@ export const api = {
 
   getShockHistory: (limit = 25) => request(`/shock/history?limit=${limit}`),
 
-  // --- Phase 2: Educational Paper Portfolio ---
+  // --- Educational Paper Portfolio, SELL, Delete & Stress Testing ---
   getPortfolios: () => request('/portfolio'),
 
   createPortfolio: (payload) =>
@@ -375,6 +388,11 @@ export const api = {
     }),
 
   getPortfolioDetail: (portfolioId) => request(`/portfolio/${portfolioId}`),
+
+  deletePortfolio: (portfolioId) =>
+    request(`/portfolio/${portfolioId}`, {
+      method: 'DELETE',
+    }),
 
   updatePortfolioLimits: (portfolioId, payload) =>
     request(`/portfolio/${portfolioId}/limits`, {
@@ -388,12 +406,24 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  sellPortfolioHolding: (portfolioId, payload) =>
+    request(`/portfolio/${portfolioId}/sell`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   removePortfolioHolding: (portfolioId, holdingId) =>
     request(`/portfolio/${portfolioId}/holdings/${holdingId}`, {
       method: 'DELETE',
     }),
 
-  // --- Phase 2: Reports, Research Memory & Daily Briefing ---
+  runPortfolioStressTest: (portfolioId, payload) =>
+    request(`/portfolio/${portfolioId}/stress-test`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // --- Reports (with Server PDF/MD Export), Research Memory, Daily Briefing & Jobs ---
   generateReport: (symbol, refresh = false) =>
     request(`/reports/${encodeURIComponent(symbol)}?refresh=${refresh ? 'true' : 'false'}`, {
       method: 'POST',
@@ -407,6 +437,9 @@ export const api = {
 
   getReportDetail: (reportId) => request(`/reports/detail/${reportId}`),
 
+  getReportExportUrl: (reportId, format = 'pdf') =>
+    `${API_PREFIX}/reports/detail/${reportId}/export?format=${encodeURIComponent(format)}`,
+
   getResearchMemory: (symbol) => request(`/memory/${encodeURIComponent(symbol)}`),
 
   generateDailyBriefing: (refresh = false) =>
@@ -417,4 +450,12 @@ export const api = {
   getLatestBriefing: () => request('/briefing/latest'),
 
   getBriefingHistory: (limit = 10) => request(`/briefing/history?limit=${limit}`),
+
+  runTrackedJob: (jobName, force = false) =>
+    request(
+      `/jobs/run?job_name=${encodeURIComponent(jobName)}&force=${force ? 'true' : 'false'}`,
+      { method: 'POST' }
+    ),
+
+  getTrackedJobHistory: (limit = 20) => request(`/jobs/history?limit=${limit}`),
 };

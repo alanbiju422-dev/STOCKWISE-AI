@@ -7,8 +7,9 @@ Data integrity rules:
 - If upstream Yahoo Finance fails and no real cached snapshot exists, return UNAVAILABLE.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
+import logging
 import math
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -19,9 +20,10 @@ from sqlalchemy.orm import Session
 import yfinance as yf
 
 from app.config import get_settings
-from app.models.market_cache import MarketDataCache
+from app.models.market_cache import MarketDataCache, MarketHistoryCache
 from app.utils.constants import BENCHMARK_INDEX, CHART_RANGE_CONFIG, SUPPORTED_STOCKS
 
+logger = logging.getLogger("stockwise.market_data")
 settings = get_settings()
 
 # In-memory short-lived caches keyed by (kind, symbol, extra)
@@ -82,6 +84,77 @@ def clear_memory_cache() -> None:
     _MEMORY_CACHE.clear()
 
 
+def _persist_history_db_cache(
+    db: Optional[Session],
+    symbol: str,
+    range_key: str,
+    history: Dict[str, Any],
+) -> None:
+    """Persist range-isolated real historical OHLCV data keyed by (symbol, range_key)."""
+    if db is None:
+        return
+    try:
+        now = _utc_now()
+        record = (
+            db.query(MarketHistoryCache)
+            .filter(
+                MarketHistoryCache.symbol == symbol,
+                MarketHistoryCache.range_key == range_key,
+            )
+            .first()
+        )
+        if record is None:
+            record = MarketHistoryCache(
+                symbol=symbol,
+                range_key=range_key,
+                history_json=json.dumps(history),
+                fetched_at=now,
+            )
+            db.add(record)
+        else:
+            record.history_json = json.dumps(history)
+            record.fetched_at = now
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
+def _load_history_db_cache(
+    db: Optional[Session],
+    symbol: str,
+    range_key: str,
+    max_age_seconds: Optional[int] = None,
+) -> Optional[Tuple[Dict[str, Any], bool]]:
+    """Load range-isolated cached history for (symbol, range_key).
+
+    Returns (payload, is_expired) or None if no matching range record exists.
+    Never returns a different range's dataset when the requested range is absent.
+    """
+    if db is None:
+        return None
+    try:
+        record = (
+            db.query(MarketHistoryCache)
+            .filter(
+                MarketHistoryCache.symbol == symbol,
+                MarketHistoryCache.range_key == range_key,
+            )
+            .first()
+        )
+        if record is None or not record.history_json:
+            return None
+
+        payload = json.loads(record.history_json)
+        fetched = record.fetched_at
+        if fetched.tzinfo is None:
+            fetched = fetched.replace(tzinfo=timezone.utc)
+        age = (_utc_now() - fetched).total_seconds()
+        ttl = max_age_seconds if max_age_seconds is not None else settings.history_db_cache_ttl_seconds
+        return payload, (age > ttl)
+    except Exception:
+        return None
+
+
 def _persist_db_cache(
     db: Optional[Session],
     symbol: str,
@@ -89,7 +162,7 @@ def _persist_db_cache(
     history: Optional[Dict[str, Any]] = None,
     fundamentals: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Save verified upstream snapshots to SQLite so outages can serve clearly labeled CACHED data."""
+    """Save verified upstream snapshots to DB so outages can serve clearly labeled CACHED data."""
     if db is None:
         return
     try:
@@ -245,6 +318,7 @@ def get_stock_quote(symbol: str, db: Optional[Session] = None, force_refresh: bo
         _persist_db_cache(db, symbol, quote=quote)
         return quote
     except Exception as exc:
+        logger.warning("Live quote fetch failed for %s (%s)", symbol, exc.__class__.__name__)
         # Fallback strictly to previously stored real data if present
         db_record = _load_db_cache(db, symbol)
         if db_record and db_record.quote_json:
@@ -253,10 +327,10 @@ def get_stock_quote(symbol: str, db: Optional[Session] = None, force_refresh: bo
                 cached_quote["data_status"] = "CACHED"
                 cached_quote["is_cached"] = True
                 cached_quote["note"] = (
-                    f"Live market data fetch failed ({exc}). Showing previously retrieved cached market snapshot "
+                    "Live market data fetch was temporarily unavailable. Showing previously retrieved cached market snapshot "
                     f"from {cached_quote.get('fetched_at', _utc_iso(db_record.fetched_at))}."
                 )
-                cached_quote["error"] = str(exc)
+                cached_quote["error"] = "Upstream market data provider temporarily unavailable."
                 return cached_quote
             except Exception:
                 pass
@@ -279,7 +353,7 @@ def get_stock_quote(symbol: str, db: Optional[Session] = None, force_refresh: bo
             "market_timestamp": None,
             "source": "Yahoo Finance (yfinance)",
             "note": "Live market data is currently unavailable and no prior cached snapshot exists. No placeholder prices are generated.",
-            "error": str(exc),
+            "error": "Upstream market data provider temporarily unavailable.",
         }
 
 
@@ -404,25 +478,28 @@ def get_stock_history(
     try:
         payload = _extract_history_from_yfinance(symbol, normalized_range)
         _set_memory_cache("history", symbol, payload, normalized_range)
-        # Persist 1Y / 6M / 3M daily histories in SQLite for resilient risk & research fallbacks
-        if normalized_range in {"1Y", "6M", "3M"}:
-            _persist_db_cache(db, symbol, history=payload)
+        # Persist range-isolated history per (symbol, range_key) so 3M never overwrites 6M or 1Y
+        _persist_history_db_cache(db, symbol, normalized_range, payload)
         return payload
     except Exception as exc:
-        db_record = _load_db_cache(db, symbol)
-        if db_record and db_record.history_json:
-            try:
-                cached_hist = json.loads(db_record.history_json)
-                cached_hist["data_status"] = "CACHED"
-                cached_hist["is_cached"] = True
-                cached_hist["note"] = (
-                    f"Live history retrieval failed ({exc}). Displaying cached real historical data "
-                    f"({cached_hist.get('range', '1Y')}) fetched at {cached_hist.get('fetched_at')}."
-                )
-                cached_hist["error"] = str(exc)
-                return cached_hist
-            except Exception:
-                pass
+        logger.warning(
+            "Live history fetch failed for %s range=%s (%s)",
+            symbol,
+            normalized_range,
+            exc.__class__.__name__,
+        )
+        cached_entry = _load_history_db_cache(db, symbol, normalized_range)
+        if cached_entry is not None:
+            cached_hist, is_expired = cached_entry
+            cached_hist["data_status"] = "CACHED"
+            cached_hist["is_cached"] = True
+            age_note = " (expired cache window; refresh recommended once feed recovers)" if is_expired else ""
+            cached_hist["note"] = (
+                f"Live history retrieval was temporarily unavailable. Displaying range-isolated cached "
+                f"{normalized_range} historical data fetched at {cached_hist.get('fetched_at')}{age_note}."
+            )
+            cached_hist["error"] = "Upstream historical market data provider temporarily unavailable."
+            return cached_hist
 
         _, interval, label = CHART_RANGE_CONFIG[normalized_range]
         return {
@@ -439,9 +516,85 @@ def get_stock_history(
             "is_cached": False,
             "fetched_at": _utc_iso(),
             "source": "Yahoo Finance (yfinance)",
-            "note": "Historical market data could not be retrieved and no cached real dataset is available.",
-            "error": str(exc),
+            "note": (
+                f"Historical {normalized_range} market data could not be retrieved and no cached "
+                f"{normalized_range} dataset is available."
+            ),
+            "error": "Upstream historical market data provider temporarily unavailable.",
         }
+
+
+def get_historical_close_for_date(
+    symbol: str,
+    target_dt: datetime,
+    db: Optional[Session] = None,
+    max_holiday_forward_days: int = 7,
+) -> Tuple[Optional[float], Optional[str], str]:
+    """Retrieve the actual daily closing price on target_dt (or first trading day within +7 days for holidays).
+
+    Strictly never substitutes today's live quote for an older historical evaluation date.
+    Returns: (close_price, matched_trading_date_iso, note)
+    """
+    _build_metadata(symbol)
+    if target_dt.tzinfo is None:
+        target_dt = target_dt.replace(tzinfo=timezone.utc)
+    target_date = target_dt.astimezone(timezone.utc).date()
+    end_limit = target_date + timedelta(days=max_holiday_forward_days)
+
+    # 1. Try direct date-window fetch from yfinance for exact reproducible historical candles
+    try:
+        ticker = yf.Ticker(symbol)
+        start_str = (target_date - timedelta(days=2)).isoformat()
+        end_str = (end_limit + timedelta(days=2)).isoformat()
+        hist = ticker.history(start=start_str, end=end_str, interval="1d", auto_adjust=False)
+        if hist is not None and not hist.empty and "Close" in hist.columns:
+            hist = hist.dropna(subset=["Close"])
+            for idx, row in hist.iterrows():
+                bar_date = idx.date() if hasattr(idx, "date") else datetime.fromisoformat(str(idx)[:10]).date()
+                if target_date <= bar_date <= end_limit:
+                    close_val = _safe_float(row.get("Close"))
+                    if close_val is not None and close_val > 0:
+                        holiday_note = (
+                            f"Exact close on {bar_date.isoformat()}."
+                            if bar_date == target_date
+                            else f"Target {target_date.isoformat()} was non-trading/holiday; used next trading close on {bar_date.isoformat()}."
+                        )
+                        return close_val, bar_date.isoformat(), holiday_note
+    except Exception as exc:
+        logger.warning(
+            "Date-targeted historical close fetch failed for %s on %s (%s)",
+            symbol,
+            target_date.isoformat(),
+            exc.__class__.__name__,
+        )
+
+    # 2. Fallback to already-cached range-isolated daily histories (1Y / 2Y / 6M / 3M) without fabricating live prices
+    for rk in ("1Y", "2Y", "6M", "3M", "5Y"):
+        cached = _load_history_db_cache(db, symbol, rk, max_age_seconds=365 * 86400)
+        if cached is None:
+            continue
+        payload, _ = cached
+        for pt in payload.get("points") or []:
+            raw_d = str(pt.get("date") or "")[:10]
+            try:
+                bar_date = datetime.strptime(raw_d, "%Y-%m-%d").date()
+            except ValueError:
+                continue
+            if target_date <= bar_date <= end_limit:
+                close_val = _safe_float(pt.get("close"))
+                if close_val is not None and close_val > 0:
+                    return (
+                        close_val,
+                        bar_date.isoformat(),
+                        f"Matched cached historical close on {bar_date.isoformat()} ({rk} cache).",
+                    )
+
+    return (
+        None,
+        None,
+        f"No verified historical daily closing candle available for {symbol} on {target_date.isoformat()} "
+        f"(or within +{max_holiday_forward_days} days for market holidays).",
+    )
 
 
 def _normalize_ratio_pct(value: Any, max_fraction: float = 2.0) -> Optional[float]:
@@ -524,13 +677,14 @@ def get_stock_fundamentals(
         _persist_db_cache(db, symbol, fundamentals=payload)
         return payload
     except Exception as exc:
+        logger.warning("Live fundamentals fetch failed for %s (%s)", symbol, exc.__class__.__name__)
         db_record = _load_db_cache(db, symbol)
         if db_record and db_record.fundamentals_json:
             try:
                 cached = json.loads(db_record.fundamentals_json)
                 cached["data_status"] = "CACHED"
                 cached["is_cached"] = True
-                cached["error"] = str(exc)
+                cached["error"] = "Upstream company fundamentals provider temporarily unavailable."
                 return cached
             except Exception:
                 pass
@@ -551,5 +705,5 @@ def get_stock_fundamentals(
             "is_cached": False,
             "fetched_at": _utc_iso(),
             "source": "Yahoo Finance (yfinance)",
-            "error": str(exc),
+            "error": "Upstream company fundamentals provider temporarily unavailable.",
         }

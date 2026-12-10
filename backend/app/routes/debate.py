@@ -18,6 +18,7 @@ from app.services.multi_agent_research import (
     serialize_research_session,
 )
 from app.utils.constants import SUPPORTED_STOCKS
+from app.utils.rate_limit import rate_limit_expensive
 from app.utils.security import validate_stock_symbol
 
 router = APIRouter(prefix="/debate", tags=["Multi-Agent Research Debate"])
@@ -52,7 +53,12 @@ def get_debate_session_detail(
     return ResearchSessionResponse(**serialize_research_session(row))
 
 
-@router.post("/{symbol}", response_model=ResearchSessionResponse, status_code=201)
+@router.post(
+    "/{symbol}",
+    response_model=ResearchSessionResponse,
+    status_code=201,
+    dependencies=[Depends(rate_limit_expensive)],
+)
 def create_debate_session(
     symbol: str,
     body: Optional[DebateRunRequest] = None,

@@ -42,23 +42,31 @@ def generate_daily_briefing(db: Session, force_refresh: bool = False) -> Dict[st
     stocks = overview["stocks"]
 
     news_payload = get_market_news(symbol=None, force_refresh=force_refresh)
+    live_news_items: List[Dict[str, Any]] = []
     news_highlights: List[Dict[str, Any]] = []
     if news_payload.get("is_sample_fallback"):
         # Strictly do not present sample fallback as real daily news; include transparent empty/fallback indicator
         news_highlights = []
     else:
-        for item in (news_payload.get("items") or [])[:6]:
-            news_highlights.append(
-                {
-                    "headline": item["headline"],
-                    "related_stock": item["related_stock"],
-                    "source_name": item["source_name"],
-                    "source_url": item["source_url"],
-                    "published_at": item.get("published_at"),
-                    "verification_status": item["verification_status"],
-                    "is_sample": item.get("is_sample", False),
-                }
-            )
+        seen_headlines = set()
+        for item in news_payload.get("items") or []:
+            h_key = (item.get("related_stock"), (item.get("headline") or "").strip().lower())
+            if h_key in seen_headlines:
+                continue
+            seen_headlines.add(h_key)
+            live_news_items.append(item)
+            if len(news_highlights) < 6:
+                news_highlights.append(
+                    {
+                        "headline": item["headline"],
+                        "related_stock": item["related_stock"],
+                        "source_name": item["source_name"],
+                        "source_url": item["source_url"],
+                        "published_at": item.get("published_at"),
+                        "verification_status": item["verification_status"],
+                        "is_sample": item.get("is_sample", False),
+                    }
+                )
 
     # Important verified developments from DB
     verified_claims = (
@@ -154,7 +162,14 @@ def generate_daily_briefing(db: Session, force_refresh: bool = False) -> Dict[st
                 "headline_driver": (risk["risk_drivers"][0] if risk["risk_drivers"] else "Insufficient data."),
             }
         )
-        res = run_stock_research(sym, db=db, force_refresh=False, include_live_news=False, persist_history=False)
+        res = run_stock_research(
+            sym,
+            db=db,
+            force_refresh=False,
+            include_live_news=not news_payload.get("is_sample_fallback"),
+            persist_history=False,
+            prefetched_news_items=live_news_items if not news_payload.get("is_sample_fallback") else [],
+        )
         research_highlights.append(
             {
                 "symbol": sym,
@@ -162,6 +177,7 @@ def generate_daily_briefing(db: Session, force_refresh: bool = False) -> Dict[st
                 "overall_score": res["research_score"]["overall_score"],
                 "signal_label": res["research_score"]["signal_label"],
                 "missing_components": res["research_score"]["missing_components"],
+                "news_score": res["research_score"]["news"].get("score"),
                 "trend_summary": res["market_trend_summary"],
             }
         )

@@ -243,11 +243,196 @@ def serialize_report(row: ResearchReport) -> Dict[str, Any]:
         "executive_summary": row.executive_summary,
         "sections": json.loads(row.report_payload_json or "{}"),
         "export_note": (
-            "Structured report supports clean browser Print / Save as PDF and Markdown download. "
-            "Server-side binary PDF rendering is not bundled in Phase 2 to keep dependencies minimal."
+            "Supports complete 16-section server-side PDF export, Markdown (.md) export, "
+            "and browser Print / Save as PDF."
         ),
         "disclaimer": EDUCATIONAL_DISCLAIMER,
     }
+
+
+def render_report_markdown(report: Dict[str, Any]) -> str:
+    """Render a complete, consistent 16-section Markdown export matching the report interface."""
+    s = report.get("sections") or {}
+    mkt = s.get("5_market_overview") or {}
+    hist = s.get("6_historical_performance") or {}
+    rscore = s.get("7_research_score") or {}
+    bull = s.get("8_bullish_analysis") or {}
+    bear = s.get("9_bearish_analysis") or {}
+    risk_sec = s.get("10_risk_analysis") or {}
+    risk_m = risk_sec.get("risk_metrics") or {}
+    risk_a = risk_sec.get("risk_agent") or {}
+    fc = s.get("11_forecast_and_assumptions") or {}
+    ev_refs = s.get("12_evidence_references") or []
+    contra = s.get("13_contradictory_and_quarantined_evidence") or []
+    lims = s.get("14_data_limitations") or []
+    final_sec = s.get("15_final_ai_research_conclusion") or {}
+    judge = final_sec.get("chief_judge") or {}
+
+    def _fmt_comp(comp: Optional[Dict[str, Any]], label: str) -> str:
+        if not comp or not comp.get("available"):
+            return f"- {label}: UNAVAILABLE (effective weight 0%)"
+        return (
+            f"- {label}: {comp.get('score'):+.4f} "
+            f"(nominal {comp.get('nominal_weight', 0) * 100:.0f}%, effective {comp.get('effective_weight', 0) * 100:.1f}%)"
+        )
+
+    lines = [
+        f"# {report.get('report_title', 'STOCKWISE AI Research Dossier')}",
+        "",
+        f"- **Stock Identity:** {report.get('company_name')} ({report.get('stock_symbol')}) | Sector: {(s.get('2_stock_identity') or {}).get('sector', 'N/A')}",
+        f"- **Generated:** {report.get('generated_at')}",
+        f"- **Report ID:** #{report.get('id')} | Debate Session: #{report.get('debate_session_id')} | Forecast: #{report.get('forecast_id')}",
+        "",
+        "## 4. Executive Summary",
+        report.get("executive_summary") or "",
+        "",
+        "## 5. Market Overview",
+        f"- Current Price: {mkt.get('current_price') if mkt.get('current_price') is not None else 'Unavailable'} ({mkt.get('data_status', 'UNKNOWN')})",
+        f"- Previous Close: {mkt.get('previous_close') if mkt.get('previous_close') is not None else 'Unavailable'}",
+        f"- Percent Change: {mkt.get('percent_change') if mkt.get('percent_change') is not None else 'N/A'}%",
+        f"- Fetched At: {mkt.get('fetched_at') or 'N/A'}",
+        "",
+        "## 6. Historical Performance",
+        f"- Window: {hist.get('window') or '6M'}",
+        f"- Period Change: {hist.get('period_change_pct') if hist.get('period_change_pct') is not None else 'N/A'}%",
+        f"- 5D / 20D Move: {hist.get('recent_change_5d_pct') if hist.get('recent_change_5d_pct') is not None else 'N/A'}% / {hist.get('recent_change_20d_pct') if hist.get('recent_change_20d_pct') is not None else 'N/A'}%",
+        f"- Trend Summary: {hist.get('trend_summary') or 'Unavailable'}",
+        "",
+        "## 7. Deterministic Research Score",
+        f"- Formula: {rscore.get('formula', 'S = 0.35F + 0.25N + 0.40M')}",
+        f"- Overall Score: {rscore.get('overall_score') if rscore.get('overall_score') is not None else 'Unavailable'} ({rscore.get('signal_label', '')})",
+        _fmt_comp(rscore.get("fundamental"), "Fundamental (F)"),
+        _fmt_comp(rscore.get("news"), "Verified News (N)"),
+        _fmt_comp(rscore.get("market"), "Market (M)"),
+        f"- Weight Handling: {rscore.get('weight_handling_explanation') or 'Standard'}",
+        "",
+        "## 8. Bullish Analysis",
+        bull.get("thesis") or "",
+        *[f"- {arg}" for arg in (bull.get("supporting_arguments") or [])],
+        "",
+        "## 9. Bearish Analysis",
+        bear.get("thesis") or "",
+        *[f"- {arg}" for arg in (bear.get("supporting_arguments") or [])],
+        "",
+        "## 10. Risk Analysis",
+        f"- Classification: {risk_m.get('risk_level', 'Unavailable')}",
+        f"- Annualized Volatility: {risk_m.get('historical_volatility_pct') if risk_m.get('historical_volatility_pct') is not None else 'Unavailable'}%",
+        f"- Max Drawdown: {risk_m.get('max_drawdown_pct') if risk_m.get('max_drawdown_pct') is not None else 'Unavailable'}%",
+        f"- Risk Agent Summary: {risk_a.get('thesis') or ''}",
+        "",
+        "## 11. Four-Week Forecast & Assumptions",
+        f"- Horizon: {fc.get('horizon_label', '4 Weeks')}",
+        (
+            f"- P(Outperform NIFTY 50): {fc['outperform_probability'] * 100:.1f}% ({fc.get('directional_outlook')})"
+            if fc.get("outperform_probability") is not None
+            else "- P(Outperform NIFTY 50): Insufficient Data"
+        ),
+        f"- Estimate Label: {fc.get('estimate_label', '')}",
+        f"- Methodology: {fc.get('methodology', '')}",
+        "",
+        f"## 12. Evidence References ({len(ev_refs)})",
+        *(
+            [f"- [{ev.get('ref_id')}] ({ev.get('trust_status')}) {ev.get('summary')} — Source: {ev.get('source')}" for ev in ev_refs]
+            if ev_refs
+            else ["- No verified evidence references were attached to this report."]
+        ),
+        "",
+        f"## 13. Contradictory & Quarantined Evidence ({len(contra)})",
+        *(
+            [f"- [{ev.get('status')}] {ev.get('summary')} — {ev.get('reason')}" for ev in contra]
+            if contra
+            else ["- No contradicted or quarantined items logged for this stock."]
+        ),
+        "",
+        "## 14. Data Limitations",
+        *(
+            [f"- {lim}" for lim in lims]
+            if lims
+            else ["- Standard public market-data delay and historical lookback caveats apply."]
+        ),
+        "",
+        f"## 15. Final AI Research Conclusion ({final_sec.get('execution_mode', 'DETERMINISTIC_FALLBACK')})",
+        judge.get("final_thesis") or "",
+        "",
+        judge.get("final_explanation") or "",
+        "",
+        "## 16. Educational Disclaimer",
+        report.get("disclaimer") or EDUCATIONAL_DISCLAIMER,
+    ]
+    return "\n".join(lines)
+
+
+def _pdf_safe_text(text: str) -> str:
+    """Convert Unicode typography safely into Latin-1 for standard built-in Helvetica PDF fonts."""
+    cleaned = (
+        (text or "")
+        .replace("\u2014", " - ")
+        .replace("\u2013", "-")
+        .replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2022", "-")
+        .replace("\u20b9", "INR ")
+    )
+    return cleaned.encode("latin-1", errors="replace").decode("latin-1")
+
+
+def render_report_pdf(report: Dict[str, Any]) -> bytes:
+    """Generate a genuine server-side PDF research dossier containing all 16 sections using fpdf2."""
+    from fpdf import FPDF
+
+    pdf = FPDF(orientation="P", unit="mm", format="A4")
+    pdf.set_margins(14, 14, 14)
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    usable_w = pdf.epw
+
+    # Header band
+    pdf.set_x(pdf.l_margin)
+    pdf.set_font("Helvetica", "B", 15)
+    pdf.multi_cell(
+        usable_w,
+        8,
+        _pdf_safe_text(report.get("report_title") or "STOCKWISE AI Research Dossier"),
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+    pdf.set_x(pdf.l_margin)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.set_text_color(90, 100, 115)
+    pdf.multi_cell(
+        usable_w,
+        5,
+        _pdf_safe_text(
+            f"STOCKWISE AI - Verify the Market. Challenge the Signals. | Generated: {report.get('generated_at')} | Report #{report.get('id')}"
+        ),
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
+    pdf.ln(3)
+    pdf.set_text_color(20, 25, 35)
+
+    md_text = render_report_markdown(report)
+    for raw_line in md_text.splitlines()[1:]:
+        line = raw_line.strip()
+        if not line:
+            pdf.ln(2)
+            continue
+        pdf.set_x(pdf.l_margin)
+        if line.startswith("## "):
+            pdf.ln(2)
+            pdf.set_font("Helvetica", "B", 11)
+            pdf.set_text_color(13, 100, 95)
+            pdf.multi_cell(usable_w, 6, _pdf_safe_text(line[3:]), new_x="LMARGIN", new_y="NEXT")
+            pdf.set_text_color(20, 25, 35)
+            pdf.set_font("Helvetica", "", 9.5)
+        else:
+            pdf.set_font("Helvetica", "", 9.5)
+            pdf.multi_cell(usable_w, 5, _pdf_safe_text(line.replace("**", "")), new_x="LMARGIN", new_y="NEXT")
+
+    raw_out = pdf.output()
+    return bytes(raw_out) if isinstance(raw_out, (bytes, bytearray)) else raw_out.encode("latin-1")
 
 
 def list_reports(

@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Column, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -44,6 +44,9 @@ class PortfolioHolding(Base):
     """Hypothetical stock holding inside an educational paper portfolio."""
 
     __tablename__ = "portfolio_holdings"
+    __table_args__ = (
+        UniqueConstraint("portfolio_id", "stock_symbol", name="uq_portfolio_holding_symbol"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     portfolio_id = Column(

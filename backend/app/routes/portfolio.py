@@ -1,4 +1,4 @@
-"""REST endpoints for the Educational Paper Portfolio & Risk Management (Feature 6)."""
+"""REST endpoints for the Educational Paper Portfolio, Analytics & Stress Testing (Phase C)."""
 
 from typing import List
 
@@ -8,19 +8,27 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.schemas.portfolio import (
     HoldingAddRequest,
+    HoldingSellRequest,
     PaperPortfolioDetailResponse,
     PaperPortfolioListItem,
     PortfolioCreateRequest,
+    PortfolioDeleteResponse,
     PortfolioLimitsUpdateRequest,
+    PortfolioStressTestRequest,
+    PortfolioStressTestResponse,
 )
 from app.services.portfolio_service import (
     add_holding,
     create_portfolio,
+    delete_portfolio,
     get_portfolio_detail,
     list_portfolios,
     remove_holding,
+    run_portfolio_stress_test,
+    sell_holding,
     update_portfolio_limits,
 )
+from app.utils.access_control import require_mutation_access
 
 router = APIRouter(prefix="/portfolio", tags=["Educational Paper Portfolio"])
 
@@ -31,7 +39,12 @@ def get_all_portfolios(db: Session = Depends(get_db)) -> List[PaperPortfolioList
     return [PaperPortfolioListItem(**item) for item in list_portfolios(db)]
 
 
-@router.post("", response_model=PaperPortfolioDetailResponse, status_code=201)
+@router.post(
+    "",
+    response_model=PaperPortfolioDetailResponse,
+    status_code=201,
+    dependencies=[Depends(require_mutation_access)],
+)
 def create_new_portfolio(
     body: PortfolioCreateRequest,
     db: Session = Depends(get_db),
@@ -53,14 +66,34 @@ def get_single_portfolio(
     portfolio_id: int,
     db: Session = Depends(get_db),
 ) -> PaperPortfolioDetailResponse:
-    """Retrieve paper portfolio holdings, transaction log, valuation, and risk limit warnings."""
+    """Retrieve paper portfolio holdings, transaction log, valuation, Beta/Sharpe, and risk warnings."""
     res = get_portfolio_detail(db, portfolio_id)
     if res is None:
         raise HTTPException(status_code=404, detail=f"Paper portfolio #{portfolio_id} not found.")
     return PaperPortfolioDetailResponse(**res)
 
 
-@router.put("/{portfolio_id}/limits", response_model=PaperPortfolioDetailResponse)
+@router.delete(
+    "/{portfolio_id}",
+    response_model=PortfolioDeleteResponse,
+    dependencies=[Depends(require_mutation_access)],
+)
+def delete_existing_portfolio(
+    portfolio_id: int,
+    db: Session = Depends(get_db),
+) -> PortfolioDeleteResponse:
+    """Delete an educational paper portfolio and its cascaded holdings/transactions."""
+    res = delete_portfolio(db, portfolio_id)
+    if res is None:
+        raise HTTPException(status_code=404, detail=f"Paper portfolio #{portfolio_id} not found.")
+    return PortfolioDeleteResponse(**res)
+
+
+@router.put(
+    "/{portfolio_id}/limits",
+    response_model=PaperPortfolioDetailResponse,
+    dependencies=[Depends(require_mutation_access)],
+)
 def update_limits(
     portfolio_id: int,
     body: PortfolioLimitsUpdateRequest,
@@ -79,7 +112,12 @@ def update_limits(
     return PaperPortfolioDetailResponse(**res)
 
 
-@router.post("/{portfolio_id}/holdings", response_model=PaperPortfolioDetailResponse, status_code=201)
+@router.post(
+    "/{portfolio_id}/holdings",
+    response_model=PaperPortfolioDetailResponse,
+    status_code=201,
+    dependencies=[Depends(require_mutation_access)],
+)
 def add_portfolio_holding(
     portfolio_id: int,
     body: HoldingAddRequest,
@@ -102,7 +140,40 @@ def add_portfolio_holding(
     return PaperPortfolioDetailResponse(**res)
 
 
-@router.delete("/{portfolio_id}/holdings/{holding_id}", response_model=PaperPortfolioDetailResponse)
+@router.post(
+    "/{portfolio_id}/sell",
+    response_model=PaperPortfolioDetailResponse,
+    dependencies=[Depends(require_mutation_access)],
+)
+def sell_portfolio_holding(
+    portfolio_id: int,
+    body: HoldingSellRequest,
+    db: Session = Depends(get_db),
+) -> PaperPortfolioDetailResponse:
+    """Execute a partial or full hypothetical SELL transaction on an existing holding."""
+    try:
+        res = sell_holding(
+            db=db,
+            portfolio_id=portfolio_id,
+            stock_symbol=body.stock_symbol,
+            quantity=body.quantity,
+            sell_price=body.sell_price,
+            notes=body.notes,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if res is None:
+        raise HTTPException(status_code=404, detail=f"Paper portfolio #{portfolio_id} not found.")
+    return PaperPortfolioDetailResponse(**res)
+
+
+@router.delete(
+    "/{portfolio_id}/holdings/{holding_id}",
+    response_model=PaperPortfolioDetailResponse,
+    dependencies=[Depends(require_mutation_access)],
+)
 def delete_portfolio_holding(
     portfolio_id: int,
     holding_id: int,
@@ -116,3 +187,26 @@ def delete_portfolio_holding(
     if res is None:
         raise HTTPException(status_code=404, detail=f"Paper portfolio #{portfolio_id} not found.")
     return PaperPortfolioDetailResponse(**res)
+
+
+@router.post("/{portfolio_id}/stress-test", response_model=PortfolioStressTestResponse)
+def execute_portfolio_stress_test(
+    portfolio_id: int,
+    body: PortfolioStressTestRequest,
+    db: Session = Depends(get_db),
+) -> PortfolioStressTestResponse:
+    """Run a hypothetical educational stress test (Broad Market, Single Stock, Sector, Multi-Shock, Recovery, Custom)."""
+    try:
+        res = run_portfolio_stress_test(
+            db=db,
+            portfolio_id=portfolio_id,
+            scenario_key=body.scenario_key,
+            target_symbol=body.target_symbol,
+            target_sector=body.target_sector,
+            custom_shocks_pct=body.custom_shocks_pct,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if res is None:
+        raise HTTPException(status_code=404, detail=f"Paper portfolio #{portfolio_id} not found.")
+    return PortfolioStressTestResponse(**res)

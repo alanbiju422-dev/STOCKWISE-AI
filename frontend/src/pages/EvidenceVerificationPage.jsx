@@ -15,7 +15,12 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { SUPPORTED_STOCK_LIST, formatTimestamp } from '../utils/formatters';
+import {
+  SUPPORTED_STOCK_LIST,
+  formatTimestamp,
+  handleRowKeyDown,
+  safeExternalUrl,
+} from '../utils/formatters';
 import { StatusBadge } from '../components/StatusBadge';
 import { ManipulationDemoPanel } from '../components/ManipulationDemoPanel';
 import { PassageEvidencePanel } from '../components/PassageEvidencePanel';
@@ -431,9 +436,9 @@ export function EvidenceVerificationPage() {
                   <div className="rounded-lg border border-slate-200 p-3.5 text-xs leading-relaxed text-slate-700 dark:border-slate-800 dark:text-slate-300">
                     <div className="font-semibold text-slate-900 dark:text-white">Verification Reason</div>
                     <p className="mt-1">{activeResult.verification_explanation}</p>
-                    {activeResult.source_url && /^https?:\/\//i.test(activeResult.source_url) && (
+                    {safeExternalUrl(activeResult.source_url) && (
                       <a
-                        href={activeResult.source_url}
+                        href={safeExternalUrl(activeResult.source_url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="mt-2 inline-flex items-center gap-1 font-mono text-[11px] text-accent-600 hover:underline dark:text-emerald-400"
@@ -590,8 +595,12 @@ export function EvidenceVerificationPage() {
                       return (
                         <tr
                           key={row.id}
+                          tabIndex={0}
+                          role="button"
+                          aria-label={`Inspect claim ${row.id}`}
                           onClick={() => setActiveResult(row)}
-                          className={`cursor-pointer transition ${
+                          onKeyDown={handleRowKeyDown(() => setActiveResult(row))}
+                          className={`cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600 ${
                             isSelected
                               ? 'bg-emerald-50/50 dark:bg-emerald-950/25'
                               : 'hover:bg-slate-50 dark:hover:bg-slate-900/70'

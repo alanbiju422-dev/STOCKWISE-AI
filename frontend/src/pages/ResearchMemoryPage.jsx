@@ -305,6 +305,74 @@ export function ResearchMemoryPage() {
                   </div>
                 )}
               </section>
+
+              {/* Stored Forecasts History (B4) */}
+              <section className="panel p-5">
+                <h3 className="text-sm font-semibold">
+                  Forecast History ({(memory.forecasts || []).length})
+                </h3>
+                {!memory.forecasts || memory.forecasts.length === 0 ? (
+                  <p className="mt-3 text-xs text-slate-500">
+                    No four-week forecasts stored for {symbol} yet. Generate one in Forecast Centre.
+                  </p>
+                ) : (
+                  <div className="mt-3 divide-y divide-slate-100 text-xs dark:divide-slate-800">
+                    {memory.forecasts.map((fc) => (
+                      <div key={`fc-${fc.id}`} className="py-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                              Forecast #{fc.id} ·{' '}
+                              {fc.outperform_probability !== null && fc.outperform_probability !== undefined
+                                ? `${(fc.outperform_probability * 100).toFixed(1)}%`
+                                : 'Insufficient Data'}
+                            </span>
+                            <StatusBadge status={fc.directional_outlook} />
+                            <StatusBadge status={fc.evaluation_status || 'PENDING'} />
+                          </div>
+                          <span className="font-mono text-[10px] text-slate-400">
+                            {formatTimestamp(fc.generated_at)}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          Confidence: {fc.confidence_level}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Stored Evidence Verification History (B4) */}
+              <section className="panel p-5">
+                <h3 className="text-sm font-semibold">
+                  Evidence Verification History ({(memory.evidence_records || []).length})
+                </h3>
+                {!memory.evidence_records || memory.evidence_records.length === 0 ? (
+                  <p className="mt-3 text-xs text-slate-500">
+                    No evidence claims or passage verification sessions stored for {symbol} yet.
+                  </p>
+                ) : (
+                  <div className="mt-3 divide-y divide-slate-100 text-xs dark:divide-slate-800">
+                    {memory.evidence_records.map((ev) => (
+                      <div key={`${ev.kind}-${ev.id}`} className="py-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <StatusBadge status={ev.status} />
+                            <span className="font-mono text-[10px] text-slate-500">
+                              {ev.kind} #{ev.id} · {ev.source}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[10px] text-slate-400">
+                            {formatTimestamp(ev.timestamp)}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-slate-700 dark:text-slate-300">{ev.summary}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
             </div>
           </>
         )

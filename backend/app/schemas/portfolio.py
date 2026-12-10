@@ -1,6 +1,6 @@
-"""Pydantic schemas for the Educational Paper Portfolio & Risk Management (Feature 6)."""
+"""Pydantic schemas for the Educational Paper Portfolio, Analytics & Stress Testing (Phase C)."""
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -26,6 +26,29 @@ class HoldingAddRequest(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=300)
 
 
+class HoldingSellRequest(BaseModel):
+    stock_symbol: str = Field(..., min_length=3, max_length=32)
+    quantity: float = Field(..., gt=0.0, le=1000000.0)
+    sell_price: Optional[float] = Field(default=None, gt=0.0, le=10000000.0)
+    notes: Optional[str] = Field(default=None, max_length=300)
+
+
+class PortfolioStressTestRequest(BaseModel):
+    scenario_key: str = Field(
+        default="broad_market_decline",
+        description=(
+            "Predefined scenario key: broad_market_decline | single_stock_decline | "
+            "sector_shock | multi_shock_contagion | market_recovery | custom"
+        ),
+    )
+    target_symbol: Optional[str] = Field(default=None, max_length=32)
+    target_sector: Optional[str] = Field(default=None, max_length=80)
+    custom_shocks_pct: Optional[Dict[str, float]] = Field(
+        default=None,
+        description="Optional per-symbol percentage shock overrides in [-80, +100].",
+    )
+
+
 class PortfolioHoldingView(BaseModel):
     id: int
     stock_symbol: str
@@ -46,7 +69,7 @@ class PortfolioHoldingView(BaseModel):
 class PortfolioTransactionView(BaseModel):
     id: int
     stock_symbol: str
-    action: str
+    action: str  # BUY | SELL | FULL_SELL | REMOVE
     quantity: float
     price: float
     notes: Optional[str] = None
@@ -59,17 +82,33 @@ class SectorExposureItem(BaseModel):
     weight_pct: float
 
 
+class PortfolioPerformancePoint(BaseModel):
+    date: str
+    portfolio_index: float
+    nifty_index: Optional[float] = None
+
+
 class PortfolioRiskSummary(BaseModel):
     valuation_status: str  # LIVE | CACHED | PARTIAL | UNAVAILABLE | EMPTY
+    valuation_timestamp: str
     total_cost_basis: float
     total_market_value: Optional[float] = None
     total_unrealized_pnl: Optional[float] = None
     total_unrealized_pnl_pct: Optional[float] = None
     largest_position_symbol: Optional[str] = None
     largest_position_pct: Optional[float] = None
+    diversification_score: Optional[float] = None
     sector_exposures: List[SectorExposureItem]
     annualized_volatility_pct: Optional[float] = None
     historical_max_drawdown_pct: Optional[float] = None
+    beta_vs_nifty: Optional[float] = None
+    sharpe_ratio: Optional[float] = None
+    risk_free_rate_pct: float = 6.5
+    portfolio_6m_return_pct: Optional[float] = None
+    nifty_6m_return_pct: Optional[float] = None
+    excess_return_vs_nifty_pct: Optional[float] = None
+    performance_series: List[PortfolioPerformancePoint] = Field(default_factory=list)
+    analytics_note: str = ""
     risk_warnings: List[str]
     limits_disclaimer: str
 
@@ -95,3 +134,37 @@ class PaperPortfolioListItem(BaseModel):
     description: Optional[str] = None
     holdings_count: int
     created_at: str
+
+
+class PortfolioDeleteResponse(BaseModel):
+    deleted_id: int
+    name: str
+    remaining_portfolios: int
+
+
+class StressHoldingImpact(BaseModel):
+    stock_symbol: str
+    company_name: str
+    sector: str
+    baseline_value: float
+    shock_pct: float
+    stressed_value: float
+    impact_inr: float
+
+
+class PortfolioStressTestResponse(BaseModel):
+    portfolio_id: int
+    portfolio_name: str
+    scenario_key: str
+    scenario_title: str
+    scenario_description: str
+    assumptions: List[str]
+    valuation_basis: str  # MARKET_VALUE | COST_BASIS_FALLBACK
+    portfolio_value_before: float
+    portfolio_value_after: float
+    total_impact_inr: float
+    total_impact_pct: float
+    drawdown_limit_pct: float
+    breaches_drawdown_limit: bool
+    per_holding_impact: List[StressHoldingImpact]
+    simulation_disclaimer: str

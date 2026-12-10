@@ -2,7 +2,8 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import relationship
 
 from app.database import Base
 
@@ -65,6 +66,12 @@ class FirewallDecision(Base):
     document_sha256 = Column(String(64), nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False, index=True)
 
+    integrity_records = relationship(
+        "DocumentIntegrityRecord",
+        back_populates="firewall_decision",
+        cascade="save-update, merge",
+    )
+
 
 class DocumentIntegrityRecord(Base):
     """Tracks SHA-256 hashes of submitted or uploaded documents for content-integrity auditing."""
@@ -72,6 +79,12 @@ class DocumentIntegrityRecord(Base):
     __tablename__ = "document_integrity_records"
 
     id = Column(Integer, primary_key=True, index=True)
+    firewall_decision_id = Column(
+        Integer,
+        ForeignKey("firewall_decisions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     document_uid = Column(String(64), nullable=False, unique=True, index=True)
     original_filename = Column(String(255), nullable=False)
     content_type = Column(String(80), nullable=False, default="text/plain")
@@ -83,3 +96,5 @@ class DocumentIntegrityRecord(Base):
     integrity_note = Column(Text, nullable=False)
     raw_excerpt = Column(Text, nullable=True)
     uploaded_at = Column(DateTime(timezone=True), default=_utc_now, nullable=False, index=True)
+
+    firewall_decision = relationship("FirewallDecision", back_populates="integrity_records")

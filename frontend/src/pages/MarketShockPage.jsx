@@ -11,7 +11,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { SUPPORTED_STOCK_LIST, formatScore, formatTimestamp } from '../utils/formatters';
+import {
+  SUPPORTED_STOCK_LIST,
+  formatScore,
+  formatTimestamp,
+  handleRowKeyDown,
+} from '../utils/formatters';
 import { StatusBadge } from '../components/StatusBadge';
 import { EmptyPanel, ErrorPanel, LoadingPanel } from '../components/StateFeedback';
 
@@ -174,8 +179,11 @@ export function MarketShockPage() {
             <div className="space-y-3.5 p-5 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-slate-700 dark:text-slate-200">Category</label>
+                  <label htmlFor="shock-category" className="font-semibold text-slate-700 dark:text-slate-200">
+                    Category
+                  </label>
                   <select
+                    id="shock-category"
                     value={customCategory}
                     onChange={(e) => setCustomCategory(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-950"
@@ -186,8 +194,11 @@ export function MarketShockPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="font-semibold text-slate-700 dark:text-slate-200">Target Stock</label>
+                  <label htmlFor="shock-symbol" className="font-semibold text-slate-700 dark:text-slate-200">
+                    Target Stock
+                  </label>
                   <select
+                    id="shock-symbol"
                     value={customSymbol}
                     onChange={(e) => setCustomSymbol(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-700 dark:bg-slate-950"
@@ -201,8 +212,11 @@ export function MarketShockPage() {
                 </div>
               </div>
               <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-200">Event Title</label>
+                <label htmlFor="shock-title" className="font-semibold text-slate-700 dark:text-slate-200">
+                  Event Title
+                </label>
                 <input
+                  id="shock-title"
                   type="text"
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
@@ -211,8 +225,11 @@ export function MarketShockPage() {
                 />
               </div>
               <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-200">Event Content / Document *</label>
+                <label htmlFor="shock-text" className="font-semibold text-slate-700 dark:text-slate-200">
+                  Event Content / Document *
+                </label>
                 <textarea
+                  id="shock-text"
                   rows={4}
                   value={customText}
                   onChange={(e) => setCustomText(e.target.value)}
@@ -221,8 +238,11 @@ export function MarketShockPage() {
                 />
               </div>
               <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-200">Source URL (Optional)</label>
+                <label htmlFor="shock-url" className="font-semibold text-slate-700 dark:text-slate-200">
+                  Source URL (Optional)
+                </label>
                 <input
+                  id="shock-url"
                   type="text"
                   value={customUrl}
                   onChange={(e) => setCustomUrl(e.target.value)}
@@ -332,12 +352,24 @@ export function MarketShockPage() {
                           <div className="mt-1">
                             Research Score:{' '}
                             <strong className="metric-value">{formatScore(after.overall_score)}</strong>
+                            {after.score_delta !== null && after.score_delta !== undefined && (
+                              <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                                Δ {formatScore(after.score_delta)}
+                              </span>
+                            )}
                             {after.contamination_prevented && (
                               <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
                                 0.00 Contamination
                               </span>
                             )}
                           </div>
+                          {after.factor_drivers && after.factor_drivers.length > 0 && (
+                            <ul className="mt-1.5 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                              {after.factor_drivers.map((drv, dIdx) => (
+                                <li key={dIdx}>• {drv}</li>
+                              ))}
+                            </ul>
+                          )}
                         </div>
                       </div>
                     );
@@ -408,8 +440,12 @@ export function MarketShockPage() {
                 {history.map((item) => (
                   <tr
                     key={item.id}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Inspect shock event ${item.title}`}
                     onClick={() => setActiveEvent(item)}
-                    className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/60"
+                    onKeyDown={handleRowKeyDown(() => setActiveEvent(item))}
+                    className="cursor-pointer hover:bg-slate-50 focus-visible:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600 dark:hover:bg-slate-900/60 dark:focus-visible:bg-slate-800/80"
                   >
                     <td className="whitespace-nowrap px-4 py-3">
                       <StatusBadge status={item.shock_category} />

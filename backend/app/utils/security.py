@@ -2,10 +2,14 @@
 
 from dataclasses import dataclass
 import ipaddress
+import logging
 import re
 import socket
-from typing import Optional
+from typing import List, Optional, Tuple
 from urllib.parse import urlparse
+
+import httpcore
+import httpx
 
 from app.utils.constants import (
     ESTABLISHED_FINANCIAL_DOMAINS,
@@ -14,6 +18,8 @@ from app.utils.constants import (
     SUSPICIOUS_DOMAIN_TOKENS,
     SUSPICIOUS_TLDS,
 )
+
+logger = logging.getLogger("stockwise.security")
 
 
 @dataclass
@@ -66,35 +72,87 @@ def _is_ip_private_or_restricted(ip_str: str) -> bool:
     )
 
 
-def _check_ssrf_safety(host: str) -> Optional[str]:
-    """Prevent outbound fetches against localhost, loopback, or internal network addresses."""
-    lowered = host.lower().strip("[]")
+def resolve_and_validate_host_ips(host: str) -> Tuple[Optional[List[str]], Optional[str]]:
+    """Resolve hostname once and verify every returned IP is public (anti-SSRF / DNS rebinding)."""
+    lowered = host.lower().strip("[]").rstrip(".")
     if lowered in {"localhost", "localhost.localdomain", "0.0.0.0", "::1"} or lowered.endswith(".local"):
-        return "Local or internal hostnames are blocked for security."
+        return None, "Local or internal hostnames are blocked for security."
 
-    # Check if host is a raw IP address
     try:
         ipaddress.ip_address(lowered)
         if _is_ip_private_or_restricted(lowered):
-            return "Private, loopback, or reserved IP addresses cannot be fetched."
-        return None
+            return None, "Private, loopback, or reserved IP addresses cannot be fetched."
+        return [lowered], None
     except ValueError:
         pass
 
-    # Attempt DNS resolution to catch domains pointing at internal/loopback IPs.
-    # If DNS lookup fails (e.g. offline/non-existent host), let the HTTP client report SOURCE UNAVAILABLE cleanly.
     try:
-        addr_info = socket.getaddrinfo(lowered, None)
-        for item in addr_info:
-            resolved_ip = item[4][0]
-            if _is_ip_private_or_restricted(resolved_ip):
-                return "Target hostname resolves to a restricted internal network address."
+        addr_info = socket.getaddrinfo(lowered, None, type=socket.SOCK_STREAM)
     except socket.gaierror:
-        return None
+        return None, None
     except Exception:
-        return None
+        return None, None
 
-    return None
+    validated_ips: List[str] = []
+    for item in addr_info:
+        resolved_ip = item[4][0]
+        if _is_ip_private_or_restricted(resolved_ip):
+            return None, "Target hostname resolves to a restricted internal network address."
+        if resolved_ip not in validated_ips:
+            validated_ips.append(resolved_ip)
+
+    return validated_ips or None, None
+
+
+def _check_ssrf_safety(host: str) -> Optional[str]:
+    """Prevent outbound fetches against localhost, loopback, or internal network addresses."""
+    _, err = resolve_and_validate_host_ips(host)
+    return err
+
+
+class SSRFSafeNetworkBackend(httpcore.SyncBackend):
+    """Custom httpcore backend that validates resolved IPs at TCP connect time to mitigate DNS rebinding."""
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: Optional[float] = None,
+        local_address: Optional[str] = None,
+        socket_options=None,
+    ):
+        ips, err = resolve_and_validate_host_ips(host)
+        if err:
+            raise httpcore.ConnectError(f"SSRF policy blocked connection: {err}")
+        if not ips:
+            raise httpcore.ConnectError("Could not resolve public IP address for target host.")
+        # Connect directly to the validated IP (preserving original hostname in TLS SNI/Host header)
+        target_ip = ips[0]
+        return super().connect_tcp(
+            target_ip,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+
+
+def build_ssrf_safe_httpx_client(
+    timeout: float,
+    headers: Optional[dict] = None,
+    follow_redirects: bool = False,
+) -> httpx.Client:
+    """Create an httpx.Client whose underlying TCP transport pins and validates IPs against SSRF."""
+    transport = httpx.HTTPTransport(retries=0)
+    # Attach SSRF-validating connect_tcp backend directly to httpcore pool
+    if hasattr(transport, "_pool") and hasattr(transport._pool, "_network_backend"):
+        transport._pool._network_backend = SSRFSafeNetworkBackend()
+    return httpx.Client(
+        timeout=timeout,
+        follow_redirects=follow_redirects,
+        headers=headers,
+        transport=transport,
+    )
 
 
 def inspect_source_url(raw_url: Optional[str]) -> URLInspectionResult:

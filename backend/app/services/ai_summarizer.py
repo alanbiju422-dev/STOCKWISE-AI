@@ -68,7 +68,7 @@ def generate_optional_ai_explanation(research_summary_context: Dict[str, Any]) -
         with httpx.Client(timeout=settings.http_timeout_seconds) as client:
             response = client.post(
                 endpoint,
-                params={"key": settings.gemini_api_key},
+                headers={"x-goog-api-key": settings.gemini_api_key.strip()},
                 json={
                     "contents": [{"parts": [{"text": prompt}]}],
                     "generationConfig": {

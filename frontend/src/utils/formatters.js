@@ -109,3 +109,26 @@ export function formatShortDate(isoString) {
     year: 'numeric',
   });
 }
+
+/**
+ * Guard external hrefs against unsafe schemes (javascript:, data:, file:, vbscript:).
+ * Returns a trimmed http(s) URL string or null if unsafe/missing.
+ */
+export function safeExternalUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  return trimmed;
+}
+
+/**
+ * Accessible keyboard handler for interactive table rows / cards acting as buttons.
+ */
+export function handleRowKeyDown(callback) {
+  return (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      callback();
+    }
+  };
+}

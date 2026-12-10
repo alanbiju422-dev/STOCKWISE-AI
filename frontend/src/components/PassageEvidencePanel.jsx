@@ -7,7 +7,11 @@ import {
   Send,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { SUPPORTED_STOCK_LIST, formatTimestamp } from '../utils/formatters';
+import {
+  SUPPORTED_STOCK_LIST,
+  formatTimestamp,
+  handleRowKeyDown,
+} from '../utils/formatters';
 import { StatusBadge } from './StatusBadge';
 import { EmptyPanel, ErrorPanel } from './StateFeedback';
 
@@ -92,10 +96,11 @@ export function PassageEvidencePanel() {
 
             <div className="space-y-3.5 p-5 text-xs">
               <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-200">
+                <label htmlFor="pe-claims" className="font-semibold text-slate-700 dark:text-slate-200">
                   Claim(s) or Research Excerpt *
                 </label>
                 <textarea
+                  id="pe-claims"
                   rows={4}
                   value={submittedText}
                   onChange={(e) => setSubmittedText(e.target.value)}
@@ -105,10 +110,11 @@ export function PassageEvidencePanel() {
               </div>
 
               <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-200">
+                <label htmlFor="pe-url" className="font-semibold text-slate-700 dark:text-slate-200">
                   Public Source URL (Optional)
                 </label>
                 <input
+                  id="pe-url"
                   type="text"
                   value={sourceUrl}
                   onChange={(e) => setSourceUrl(e.target.value)}
@@ -118,10 +124,11 @@ export function PassageEvidencePanel() {
               </div>
 
               <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-200">
+                <label htmlFor="pe-ref" className="font-semibold text-slate-700 dark:text-slate-200">
                   Optional Source Passage (For Direct Offline / Filing Comparison)
                 </label>
                 <textarea
+                  id="pe-ref"
                   rows={3}
                   value={referencePassage}
                   onChange={(e) => setReferencePassage(e.target.value)}
@@ -131,8 +138,11 @@ export function PassageEvidencePanel() {
               </div>
 
               <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-200">Related Stock</label>
+                <label htmlFor="pe-stock" className="font-semibold text-slate-700 dark:text-slate-200">
+                  Related Stock
+                </label>
                 <select
+                  id="pe-stock"
                   value={relatedSymbol}
                   onChange={(e) => setRelatedSymbol(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
@@ -293,8 +303,12 @@ export function PassageEvidencePanel() {
                 {sessions.map((row) => (
                   <tr
                     key={row.id}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Inspect passage verification session ${row.id}`}
                     onClick={() => setActiveSession(row)}
-                    className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-900/60"
+                    onKeyDown={handleRowKeyDown(() => setActiveSession(row))}
+                    className="cursor-pointer hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600 dark:hover:bg-slate-900/60"
                   >
                     <td className="whitespace-nowrap px-4 py-3">
                       <StatusBadge status={row.overall_status} />

@@ -121,9 +121,19 @@ def get_research_memory_for_stock(db: Session, symbol: str) -> Dict[str, Any]:
 
     has_comparison = bool(prev_res or prev_debate or prev_fc)
 
+    prev_score_val = (
+        prev_res.research_score
+        if prev_res is not None
+        else (prev_debate.overall_score if prev_debate is not None else None)
+    )
+    curr_score_val = (
+        current_res.research_score
+        if current_res is not None
+        else (current_debate.overall_score if current_debate is not None else None)
+    )
     score_delta: Optional[float] = None
-    if current_res and prev_res and current_res.research_score is not None and prev_res.research_score is not None:
-        score_delta = round(current_res.research_score - prev_res.research_score, 4)
+    if curr_score_val is not None and prev_score_val is not None:
+        score_delta = round(curr_score_val - prev_score_val, 4)
 
     fc_delta: Optional[float] = None
     if current_fc and prev_fc and current_fc.outperform_probability is not None and prev_fc.outperform_probability is not None:
@@ -197,13 +207,13 @@ def get_research_memory_for_stock(db: Session, symbol: str) -> Dict[str, Any]:
         "current_timestamp": _utc_iso(
             current_debate.created_at if current_debate else (current_res.analysis_timestamp if current_res else None)
         ),
-        "previous_score": prev_res.research_score if prev_res else (prev_debate.overall_score if prev_debate else None),
-        "current_score": current_res.research_score if current_res else (current_debate.overall_score if current_debate else None),
+        "previous_score": prev_score_val,
+        "current_score": curr_score_val,
         "score_delta": score_delta,
         "previous_conclusion": prev_debate.final_thesis if prev_debate else None,
         "current_conclusion": current_debate.final_thesis if current_debate else None,
-        "previous_risk_level": prev_debate.risk_level if prev_debate else None,
-        "current_risk_level": current_debate.risk_level if current_debate else None,
+        "previous_risk_level": prev_debate.risk_level if prev_debate else (prev_res.risk_level if prev_res else None),
+        "current_risk_level": current_debate.risk_level if current_debate else (current_res.risk_level if current_res else None),
         "previous_forecast_prob": prev_fc.outperform_probability if prev_fc else None,
         "current_forecast_prob": current_fc.outperform_probability if current_fc else None,
         "forecast_prob_delta": fc_delta,

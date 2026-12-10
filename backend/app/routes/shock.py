@@ -16,6 +16,7 @@ from app.services.market_shock_simulator import (
     list_shock_events,
     run_market_shock_simulation,
 )
+from app.utils.rate_limit import rate_limit_expensive
 
 router = APIRouter(prefix="/shock", tags=["Live Market Shock Simulator"])
 
@@ -26,7 +27,12 @@ def get_shock_scenarios() -> List[MarketShockScenarioInfo]:
     return [MarketShockScenarioInfo(**s) for s in list_predefined_scenarios()]
 
 
-@router.post("/simulate", response_model=MarketShockEventResponse, status_code=201)
+@router.post(
+    "/simulate",
+    response_model=MarketShockEventResponse,
+    status_code=201,
+    dependencies=[Depends(rate_limit_expensive)],
+)
 def simulate_market_shock(
     body: MarketShockRunRequest,
     db: Session = Depends(get_db),

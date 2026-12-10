@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy.orm import Session
 
+from app.models.firewall import FirewallDecision, VerificationSession
 from app.models.research import ResearchHistory
 from app.services.ai_summarizer import generate_optional_ai_explanation
 from app.services.evidence_verifier import get_verified_claims_for_symbol
@@ -38,7 +39,8 @@ POSITIVE_FINANCIAL_LEXICON = {
     "beat", "beats", "growth", "profit", "surge", "rises", "rose", "gain", "gains",
     "strong", "expansion", "upgrade", "upgraded", "dividend", "buyback", "record",
     "robust", "outperform", "deal", "win", "wins", "approved", "approval", "resilient",
-    "recovery", "higher", "improving", "healthy", "accelerat",
+    "recovery", "higher", "improving", "healthy", "supportive", "stable", "steady",
+    "accelerate", "accelerated", "accelerates", "accelerating", "acceleration",
 }
 
 NEGATIVE_FINANCIAL_LEXICON = {
@@ -271,37 +273,92 @@ def _score_news_component(
     db: Session,
     symbol: str,
     include_live_news: bool = True,
+    prefetched_news_items: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Compute News Component (N) strictly from verified claims or live verified-source news.
+    """Compute News Component (N) strictly from verified claims, accepted firewall events,
+    verified passage sessions, or live verified-source news.
 
-    Never uses sample news or unverified claims. Marks N UNAVAILABLE if no qualifying items exist.
+    Never uses sample news, quarantined items, or unverified claims. Marks N UNAVAILABLE if no qualifying items exist.
     """
     verified_texts: List[Dict[str, str]] = []
+    seen_texts = set()
 
-    # 1. Include user/analyst claims in SQLite that actually achieved VERIFIED status for this stock
+    def _add_entry(label: str, source: str, text: str) -> None:
+        norm = " ".join((text or "").lower().split())[:180]
+        if not norm or norm in seen_texts:
+            return
+        seen_texts.add(norm)
+        verified_texts.append({"label": label, "source": source, "text": text})
+
+    # 1. Include user/analyst claims in DB that actually achieved VERIFIED status for this stock
     verified_claims = get_verified_claims_for_symbol(db, symbol)
     for claim in verified_claims:
-        verified_texts.append(
-            {
-                "label": f"Verified Claim #{claim.id}",
-                "source": claim.source_domain or "Verified source",
-                "text": claim.claim_text,
-            }
+        _add_entry(
+            label=f"Verified Claim #{claim.id}",
+            source=claim.source_domain or "Verified source",
+            text=claim.claim_text,
         )
 
-    # 2. Include live (non-sample!) news headlines strictly from VERIFIED SOURCE publishers
-    if include_live_news:
+    # 2. Include ACCEPTED Information Firewall items (including verified REAL_SHOCK developments)
+    accepted_firewall = (
+        db.query(FirewallDecision)
+        .filter(
+            FirewallDecision.related_symbol == symbol,
+            FirewallDecision.allowed_into_research.is_(True),
+        )
+        .order_by(FirewallDecision.created_at.desc(), FirewallDecision.id.desc())
+        .limit(5)
+        .all()
+    )
+    for fw in accepted_firewall:
+        fw_text = f"{fw.submitted_title or ''} {fw.raw_content}".strip()
+        _add_entry(
+            label=f"Firewall Accepted #{fw.id} ({fw.source_channel})",
+            source=fw.source_domain or "Primary verified source",
+            text=fw_text,
+        )
+
+    # 3. Include VERIFIED passage-level VerificationSessions for this stock
+    verified_sessions = (
+        db.query(VerificationSession)
+        .filter(
+            VerificationSession.related_symbol == symbol,
+            VerificationSession.overall_status == "VERIFIED",
+        )
+        .order_by(VerificationSession.created_at.desc(), VerificationSession.id.desc())
+        .limit(5)
+        .all()
+    )
+    for vs in verified_sessions:
+        _add_entry(
+            label=f"Verified Passage Session #{vs.id}",
+            source=vs.publisher or "Verified source",
+            text=vs.submitted_text,
+        )
+
+    # 4. Include live (non-sample!) news headlines strictly from VERIFIED SOURCE publishers
+    if prefetched_news_items is not None:
+        for item in prefetched_news_items:
+            if (
+                item.get("related_stock") == symbol
+                and not item.get("is_sample")
+                and item.get("verification_status") == "VERIFIED SOURCE"
+            ):
+                _add_entry(
+                    label=item.get("source_name") or "Verified News",
+                    source=item.get("source_url") or "",
+                    text=f"{item.get('headline', '')} {item.get('summary') or ''}".strip(),
+                )
+    elif include_live_news:
         try:
             news_payload = get_market_news(symbol=symbol, limit_per_stock=5)
             if not news_payload.get("is_sample_fallback"):
                 for item in news_payload.get("items") or []:
                     if not item.get("is_sample") and item.get("verification_status") == "VERIFIED SOURCE":
-                        verified_texts.append(
-                            {
-                                "label": item.get("source_name") or "Verified News",
-                                "source": item.get("source_url") or "",
-                                "text": f"{item.get('headline', '')} {item.get('summary') or ''}".strip(),
-                            }
+                        _add_entry(
+                            label=item.get("source_name") or "Verified News",
+                            source=item.get("source_url") or "",
+                            text=f"{item.get('headline', '')} {item.get('summary') or ''}".strip(),
                         )
         except Exception:
             pass
@@ -448,8 +505,9 @@ def run_stock_research(
     force_refresh: bool = False,
     include_live_news: bool = True,
     persist_history: bool = True,
+    prefetched_news_items: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Execute complete deterministic stock research report and persist history in SQLite."""
+    """Execute complete deterministic stock research report and persist history in database."""
     if symbol not in SUPPORTED_STOCKS:
         raise ValueError(f"Unsupported stock symbol '{symbol}'.")
 
@@ -460,7 +518,12 @@ def run_stock_research(
     risk = calculate_risk_analysis(symbol, history)
 
     comp_f = _score_fundamental_component(symbol, fundamentals)
-    comp_n = _score_news_component(db, symbol, include_live_news=include_live_news)
+    comp_n = _score_news_component(
+        db,
+        symbol,
+        include_live_news=include_live_news,
+        prefetched_news_items=prefetched_news_items,
+    )
     comp_m = _score_market_component(history, risk)
 
     components = [comp_f, comp_n, comp_m]
@@ -523,6 +586,7 @@ def run_stock_research(
             fundamental_component=comp_f["score"],
             news_component=comp_n["score"],
             market_component=comp_m["score"],
+            risk_level=risk.get("risk_level"),
             data_availability_note=weight_handling_explanation,
             analysis_timestamp=now,
         )

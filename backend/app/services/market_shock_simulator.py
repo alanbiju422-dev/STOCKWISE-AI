@@ -18,10 +18,12 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
+from app.models.firewall import FirewallDecision
 from app.models.shock import MarketShockEvent
 from app.services.information_firewall import (
     ACTION_ACCEPT,
     evaluate_firewall_submission,
+    serialize_firewall_decision,
 )
 from app.services.research_engine import run_stock_research
 from app.utils.constants import SUPPORTED_STOCKS
@@ -183,19 +185,64 @@ def run_market_shock_simulation(
     rerun_triggered = fw_decision["action"] == ACTION_ACCEPT and fw_decision["allowed_into_research"]
 
     if rerun_triggered:
-        # Re-run research cleanly and annotate verified shock impact transparently
+        # Re-run research cleanly — accepted FirewallDecision is now persisted and enters _score_news_component()
         after_snapshot: Dict[str, Any] = {}
+        delta_notes: List[str] = []
         for sym in resolved_symbols:
+            before_s = before_snapshot.get(sym) or {}
             fresh = _extract_stock_snapshot(db, sym)
-            fresh["shock_accepted_note"] = (
-                f"Firewall ACCEPTED event #{fw_decision['id']} ({fw_decision['verification_status']}); "
-                "research re-evaluated with verified development recorded in memory."
+
+            b_score = before_s.get("overall_score")
+            a_score = fresh.get("overall_score")
+            score_delta = (
+                round(a_score - b_score, 4)
+                if (b_score is not None and a_score is not None)
+                else None
             )
+
+            b_news = before_s.get("news_score")
+            a_news = fresh.get("news_score")
+            news_delta = (
+                round(a_news - b_news, 4)
+                if (b_news is not None and a_news is not None)
+                else a_news
+            )
+
+            factor_drivers: List[str] = [
+                f"Firewall ACCEPTED event #{fw_decision['id']} ({fw_decision['verification_status']}) "
+                f"admitted into News (N) verified evidence pool."
+            ]
+            if b_news is None and a_news is not None:
+                factor_drivers.append(
+                    f"News (N) transitioned from UNAVAILABLE to {a_news:+.2f}, activating nominal 25% weight."
+                )
+            elif b_news is not None and a_news is not None and news_delta != 0:
+                factor_drivers.append(
+                    f"News (N) shifted from {b_news:+.2f} to {a_news:+.2f} (delta {news_delta:+.2f})."
+                )
+            if score_delta == 0.0:
+                factor_drivers.append(
+                    "Net composite score change was 0.00 (neutral event polarity or offsetting factors — no artificial delta fabricated)."
+                )
+            elif score_delta is not None:
+                factor_drivers.append(
+                    f"Composite Research Score changed by {score_delta:+.4f} ({b_score:+.2f} -> {a_score:+.2f})."
+                )
+
+            fresh["score_delta"] = score_delta
+            fresh["news_score_delta"] = news_delta
+            fresh["factor_drivers"] = factor_drivers
+            fresh["contamination_prevented"] = False
+            fresh["shock_accepted_note"] = factor_drivers[0]
             after_snapshot[sym] = fresh
+
+            delta_str = f"{score_delta:+.4f}" if score_delta is not None else "N/A"
+            delta_notes.append(f"{sym}: delta {delta_str}")
+
         impact_explanation = (
             f"Information Firewall classified this event as ACCEPT ({fw_decision['verification_status']}). "
-            f"Research analysis was re-run for {', '.join(resolved_symbols)} and the verified event was "
-            "admitted into STOCKWISE AI's trusted audit memory."
+            f"Research analysis was re-run for {', '.join(resolved_symbols)} with the accepted event feeding "
+            f"directly into the verified News (N) scoring pipeline ({'; '.join(delta_notes)})."
         )
     else:
         # Firewall blocked event -> zero contamination of trusted research conclusions
@@ -280,4 +327,16 @@ def list_shock_events(db: Session, limit: int = 25) -> List[Dict[str, Any]]:
         .limit(limit)
         .all()
     )
-    return [serialize_shock_event(r) for r in rows]
+    fw_ids = [r.firewall_decision_id for r in rows if r.firewall_decision_id is not None]
+    fw_map: Dict[int, Dict[str, Any]] = {}
+    if fw_ids:
+        fw_rows = db.query(FirewallDecision).filter(FirewallDecision.id.in_(fw_ids)).all()
+        fw_map = {fw.id: serialize_firewall_decision(fw) for fw in fw_rows}
+
+    return [
+        serialize_shock_event(
+            r,
+            firewall_details=fw_map.get(r.firewall_decision_id) if r.firewall_decision_id else None,
+        )
+        for r in rows
+    ]

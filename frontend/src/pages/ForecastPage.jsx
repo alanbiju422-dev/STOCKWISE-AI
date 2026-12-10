@@ -27,6 +27,7 @@ import {
   formatShortDate,
   formatSignedPercent,
   formatTimestamp,
+  handleRowKeyDown,
 } from '../utils/formatters';
 import { StatusBadge } from '../components/StatusBadge';
 import { EmptyPanel, ErrorPanel, LoadingPanel } from '../components/StateFeedback';
@@ -35,6 +36,9 @@ export function ForecastPage() {
   const [symbol, setSymbol] = useState('RELIANCE.NS');
   const [activeForecast, setActiveForecast] = useState(null);
   const [accountability, setAccountability] = useState(null);
+  const [calibration, setCalibration] = useState(null);
+  const [backtestRange, setBacktestRange] = useState('2Y');
+  const [runningBacktest, setRunningBacktest] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -45,8 +49,12 @@ export function ForecastPage() {
     setLoading(true);
     setError(null);
     try {
-      const acc = await api.getForecastAccountability('', 30);
+      const [acc, cal] = await Promise.all([
+        api.getForecastAccountability('', 30),
+        api.getLatestCalibration().catch(() => null),
+      ]);
       setAccountability(acc);
+      setCalibration(cal);
       if (acc?.forecasts?.length > 0) {
         setActiveForecast((prev) => prev || acc.forecasts[0]);
       }
@@ -60,6 +68,19 @@ export function ForecastPage() {
   useEffect(() => {
     loadAccountability();
   }, [loadAccountability]);
+
+  const handleRunBacktest = async () => {
+    setRunningBacktest(true);
+    setError(null);
+    try {
+      const res = await api.runWalkForwardBacktest(backtestRange, false);
+      setCalibration(res);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setRunningBacktest(false);
+    }
+  };
 
   const handleGenerate = async () => {
     setGenerating(true);
@@ -399,8 +420,12 @@ export function ForecastPage() {
                     {accountability.forecasts.map((fc) => (
                       <tr
                         key={fc.id}
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`Inspect forecast ${fc.id} for ${fc.stock_symbol}`}
                         onClick={() => setActiveForecast(fc)}
-                        className={`cursor-pointer transition ${
+                        onKeyDown={handleRowKeyDown(() => setActiveForecast(fc))}
+                        className={`cursor-pointer transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-600 ${
                           activeForecast?.id === fc.id
                             ? 'bg-emerald-50/40 dark:bg-emerald-950/20'
                             : 'hover:bg-slate-50 dark:hover:bg-slate-900/60'
@@ -437,6 +462,146 @@ export function ForecastPage() {
           </div>
         </section>
       )}
+
+      {/* Phase D: Leakage-Free Walk-Forward Backtesting & Honest Probability Calibration */}
+      <section className="panel">
+        <div className="panel-header flex-wrap gap-3">
+          <div className="flex items-center gap-2">
+            <FlaskConical className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Walk-Forward Historical Backtest & Probability Calibration (Leakage-Free)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Chronological non-overlapping 20-trading-day steps with embargoed Platt &amp; Isotonic calibration check
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="bt-lookback" className="sr-only">
+              Backtest Lookback Window
+            </label>
+            <select
+              id="bt-lookback"
+              value={backtestRange}
+              onChange={(e) => setBacktestRange(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+            >
+              <option value="1Y">1Y Lookback</option>
+              <option value="2Y">2Y Lookback</option>
+              <option value="5Y">5Y Lookback</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleRunBacktest}
+              disabled={runningBacktest}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+            >
+              {runningBacktest ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Target className="h-3.5 w-3.5" />}
+              {runningBacktest ? 'Running Walk-Forward...' : 'Run Walk-Forward Backtest'}
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-4 p-5 text-xs">
+          {!calibration ? (
+            <EmptyPanel
+              title="No walk-forward backtest executed yet"
+              description="Click Run Walk-Forward Backtest above to evaluate chronological out-of-sample MAE, RMSE, Brier score, and honest calibration status."
+            />
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold ${
+                        calibration.is_calibrated
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                          : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300'
+                      }`}
+                    >
+                      {calibration.is_calibrated ? 'CALIBRATED (VALIDATED OOS)' : 'UNCALIBRATED (PRESERVED HONESTLY)'}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500">
+                      Method: {calibration.calibration_method} · Lookback: {calibration.lookback_range}
+                    </span>
+                  </div>
+                  <p className="text-slate-700 dark:text-slate-300">{calibration.calibration_reason}</p>
+                </div>
+                <span className="font-mono text-[10px] text-slate-400">
+                  Run #{calibration.id} · {formatTimestamp(calibration.created_at)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+                <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="text-[10px] uppercase text-slate-400">OOS / Total Obs</div>
+                  <div className="metric-value mt-1 text-base font-bold">
+                    {calibration.oos_observations} / {calibration.total_observations}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="text-[10px] uppercase text-slate-400">Uncal. Brier</div>
+                  <div className="metric-value mt-1 text-base font-bold">
+                    {calibration.uncalibrated_brier !== null ? calibration.uncalibrated_brier.toFixed(4) : '—'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="text-[10px] uppercase text-slate-400">Cal. Brier</div>
+                  <div className="metric-value mt-1 text-base font-bold">
+                    {calibration.calibrated_brier !== null ? calibration.calibrated_brier.toFixed(4) : '—'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="text-[10px] uppercase text-slate-400">MAE / RMSE</div>
+                  <div className="metric-value mt-1 text-base font-bold">
+                    {calibration.mae !== null ? `${calibration.mae.toFixed(3)} / ${calibration.rmse?.toFixed(3)}` : '—'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="text-[10px] uppercase text-slate-400">Dir. Accuracy</div>
+                  <div className="metric-value mt-1 text-base font-bold">
+                    {calibration.directional_accuracy_pct !== null ? `${calibration.directional_accuracy_pct}%` : '—'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="text-[10px] uppercase text-slate-400">Coverage</div>
+                  <div className="metric-value mt-1 text-base font-bold">
+                    {calibration.prediction_coverage_pct !== null ? `${calibration.prediction_coverage_pct}%` : '—'}
+                  </div>
+                </div>
+              </div>
+
+              {calibration.reliability_curve && calibration.reliability_curve.length > 0 && (
+                <div>
+                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Calibration Reliability Bins (Predicted Probability vs. Empirical Outperform Rate)
+                  </div>
+                  <div className="h-48 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={calibration.reliability_curve} margin={{ top: 6, right: 16, left: 0, bottom: 4 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#94A3B8" opacity={0.18} vertical={false} />
+                        <XAxis dataKey="bin_label" tick={{ fontSize: 10, fill: '#64748B' }} />
+                        <YAxis domain={[0, 1]} tick={{ fontSize: 10, fill: '#64748B' }} />
+                        <Tooltip formatter={(val) => [`${(Number(val) * 100).toFixed(1)}%`]} />
+                        <Bar dataKey="mean_predicted_prob" name="Mean Predicted P" fill="#6366F1" radius={[3, 3, 0, 0]} />
+                        <Bar dataKey="empirical_outperform_rate" name="Empirical Rate" fill="#10B981" radius={[3, 3, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+
+              <ul className="space-y-1 text-[11px] text-slate-500">
+                {(calibration.assumptions || []).map((a, idx) => (
+                  <li key={idx}>• {a}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

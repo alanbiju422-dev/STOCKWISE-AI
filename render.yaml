@@ -4,7 +4,8 @@
 # - Free Web Services spin down after 15 minutes of inactivity; the first request
 #   after sleep may take 30-60 seconds (cold start).
 # - Free PostgreSQL databases are capped at 1 GB storage and expire 30 days after creation.
-# - Update CORS_ORIGINS in the Render Dashboard to include your deployed Vercel URL.
+# - Set CORS_ORIGINS in the Render Dashboard to your exact deployed Vercel origin (never placeholder values).
+# - For controlled public demos, set ACCESS_CONTROL_MODE=demo_token and DEMO_ACCESS_TOKEN in Render Dashboard.
 
 services:
   - type: web
@@ -13,7 +14,7 @@ services:
     plan: free
     rootDir: backend
     buildCommand: pip install --upgrade pip && pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
@@ -25,11 +26,19 @@ services:
           name: stockwise-ai-db
           property: connectionString
       - key: CORS_ORIGINS
-        value: https://your-vercel-app.vercel.app,http://localhost:5173,http://127.0.0.1:5173
+        sync: false
       - key: MARKET_CACHE_TTL_SECONDS
         value: "300"
       - key: HTTP_TIMEOUT_SECONDS
         value: "8"
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: RATE_LIMIT_EXPENSIVE_PER_MINUTE
+        value: "25"
+      - key: ACCESS_CONTROL_MODE
+        value: demo_token
+      - key: DEMO_ACCESS_TOKEN
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL

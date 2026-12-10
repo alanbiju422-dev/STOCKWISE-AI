@@ -22,5 +22,6 @@ class ResearchHistory(Base):
     fundamental_component = Column(Float, nullable=True)
     news_component = Column(Float, nullable=True)
     market_component = Column(Float, nullable=True)
+    risk_level = Column(String(32), nullable=True)
     data_availability_note = Column(Text, nullable=True)
     analysis_timestamp = Column(DateTime(timezone=True), default=_utc_now, nullable=False, index=True)

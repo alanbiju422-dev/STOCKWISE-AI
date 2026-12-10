@@ -2,98 +2,67 @@
 
 **Verify the Market. Challenge the Signals.**
 
-An evidence-first AI financial research, verification, market-integrity, forecasting, and paper-portfolio risk platform for Indian equities — **Phase 2 Comprehensive Build** for **PromptWaves 2026 — Signal in the Noise** (Solo Developer).
+An evidence-first AI financial research, verification, market-integrity, walk-forward forecasting, and paper-portfolio risk platform for Indian equities — built for **PromptWaves 2026 — Signal in the Noise** (Solo Developer).
 
 [![Hackathon](https://img.shields.io/badge/PromptWaves-2026-blue)](https://promptwaves.devfolio.co)
-[![Status](https://img.shields.io/badge/Phase%202-~75%25%20Milestone-emerald)]()
 [![Backend](https://img.shields.io/badge/Backend-FastAPI-009688)]()
 [![Frontend](https://img.shields.io/badge/Frontend-React%20%2B%20Vite-61DAFB)]()
-[![Database](https://img.shields.io/badge/Database-PostgreSQL%20%7C%20SQLite-336791)]()
+[![Database](https://img.shields.io/badge/Database-PostgreSQL%20%7C%20SQLite%20%2B%20Alembic-336791)]()
 
-> **Development Honesty Notice:** This repository represents the **Phase 2 milestone** (approximately 75% functional completion) built continuously inside the same single GitHub repository (`https://github.com/alanbiju422-dev/STOCKWISE-AI`). Experimental features (uncalibrated forecasts, TF-IDF non-neural passage matching, deterministic multi-agent fallback when `GEMINI_API_KEY` is absent, and browser print-to-PDF reports) are explicitly labeled as such and never misrepresented as production-calibrated or neural systems.
-
----
-
-## 1. Project Overview
-
-**STOCKWISE AI** is an educational financial research and evidence-verification platform focused on Indian equities (NSE: `RELIANCE.NS`, `HDFCBANK.NS`, `INFY.NS`, and benchmark `^NSEI` NIFTY 50).
-
-Rather than generating opaque bullish or bearish opinions, STOCKWISE AI is engineered to answer ten accountability questions:
-
-1. What is happening in the market (`LIVE`, `CACHED`, or `UNAVAILABLE`)?
-2. What verifiable evidence supports the current narrative?
-3. What evidence contradicts it?
-4. How reliable are the cited sources?
-5. Is the submitted text or document manipulated or attempting prompt injection?
-6. What are the distinct Bullish, Bearish, and Risk arguments?
-7. What is the Chief Judge's balanced final conclusion?
-8. What are the stock and paper-portfolio risks?
-9. What is the experimental four-week outperformance outlook vs. NIFTY 50?
-10. How did prior forecasts and analyses compare with subsequent reality?
+> **Transparency & Honesty Notice:** STOCKWISE AI never fabricates live market quotes, historical outcomes, news headlines, or calibration claims. All data states (`LIVE`, `CACHED`, `SAMPLE DATA`, `UNAVAILABLE`, `DETERMINISTIC_FALLBACK`, and `Uncalibrated` vs. validated `CALIBRATED`) are surfaced explicitly in both API payloads and UI banners.
 
 ---
 
-## 2. Problem Statement & Solution
+## 1. Project Overview & Problem Statement
 
-Retail financial learners face rapid spread of unverified earnings leaks, guaranteed-return stock promotions, lookalike regulator domains (mimicking SEBI/RBI/NSE/BSE), poisoned documents targeting AI tools, and black-box scores that silently hide missing data.
+Retail financial learners face unverified earnings leaks, guaranteed-return promotions, spoofed regulatory websites imitating SEBI/RBI/NSE/BSE, poisoned documents targeting AI systems, and black-box market scores that hide missing inputs.
 
-**STOCKWISE AI's Solution:**
-- **Truthful Market Pipeline:** Retrieves public NSE quotes, fundamentals, and historical OHLCV bars via `yfinance` with timestamps and explicit `LIVE` / `CACHED` / `UNAVAILABLE` labeling (never fabricates prices).
-- **Multi-Agent Research Debate:** Separates analytical roles across **Bull Analyst**, **Bear Analyst**, **Risk Analyst**, and **Chief Judge** agents backed by explicit evidence references and clear execution-mode badges (`GEMINI_ASSISTED` vs. `DETERMINISTIC_FALLBACK`).
-- **Passage-Level Evidence & Information Firewall:** Extracts factual claims, matches source passages via transparent TF-IDF cosine + lexical/numeric verification, blocks prompt-injection and spoofed domains through an `ACCEPT` / `REQUEST VERIFICATION` / `QUARANTINE` / `REJECT` firewall, and logs SHA-256 document hashes.
-- **Live Market Shock Simulator, Paper Portfolio, Reports, Memory & Briefing:** Tests real/fake/poisoned shocks live against the backend, manages hypothetical NSE portfolios with configurable risk limits, generates printable 16-section research dossiers, compares longitudinal research deltas, tracks daily briefings, and evaluates elapsed four-week forecasts.
+**STOCKWISE AI** is an educational research and paper-trading platform covering Indian equities (`RELIANCE.NS`, `HDFCBANK.NS`, `INFY.NS`) and benchmark `^NSEI` (NIFTY 50) that investigates signals across ten integrated workflows:
 
----
-
-## 3. Feature Architecture & Implementation Status
-
-| Module | Status | Implemented Capabilities & Honest Boundaries |
-|---|---|---|
-| **1. Multi-Agent Research System** (`/debate`) | Implemented (Deterministic + Optional Gemini) | Dedicated Bull, Bear, Risk, and Chief Judge agents with structured thesis, arguments, evidence refs, assumptions, weaknesses, agreement/disagreement reconciliation, rejected-claim tracking, and persisted session history. Explicitly labels `DETERMINISTIC_FALLBACK` when `GEMINI_API_KEY` is absent. |
-| **2. Four-Week Forecasting Engine** (`/forecast`) | Implemented (Experimental Uncalibrated) | Deterministic 6-feature log-odds model estimating 28-day outperformance probability vs. `^NSEI` clamped to `[15%, 85%]` with missing-data shrinkage toward 50%. Explicitly labeled `Experimental Model Estimate (Uncalibrated)` (`is_calibrated=false`). |
-| **3. Advanced Evidence Verification** (`/verify`) | Implemented (Non-Neural TF-IDF) | Automated claim extraction, sentence/passage chunking, TF-IDF cosine + lexical/numeric + contradiction cue matching, 5-class classification (`VERIFIED`, `PARTIALLY VERIFIED`, `CONTRADICTED`, `INSUFFICIENT EVIDENCE`, `NEEDS HUMAN REVIEW`), transparent 0–100 rubric, and stored passage citations. Explicitly labeled non-neural. |
-| **4. Manipulation Detection & Information Firewall** (`/verify`) | Implemented | Central `ACCEPT` / `REQUEST VERIFICATION` / `QUARANTINE` / `REJECT` firewall blocking unverified/suspicious/poisoned content from entering trusted conclusions; prompt-injection scanner; safe UTF-8 text upload; SHA-256 `DocumentIntegrityRecord` ledger with explicit non-authenticity disclosure; pre-hop SSRF redirect blocking. |
-| **5. Live Market Shock Simulator** (`/shock`) | Implemented | Live backend execution for `REAL_SHOCK`, `FAKE_SHOCK`, `POISONED_DOCUMENT` predefined demos (badged `PREDEFINED DEMO`) plus custom test events; runs real firewall, SHA-256 hash, verification, and Before vs. After Research Desk comparison (proving `0.00` contamination when blocked). |
-| **6. Educational Paper Portfolio** (`/portfolio`) | Implemented | Create portfolios, add/remove hypothetical NSE holdings, view transaction history, live/cached valuation & P&L, position concentration, sector exposure chart, aligned 6M historical portfolio volatility & max drawdown, and configurable educational risk-limit breach warnings. |
-| **7. AI Research Report Generator** (`/reports`) | Implemented (Printable + `.md`) | Combines Market Data, Score, Bull/Bear/Risk/Judge Debate, Forecast, Evidence, and Contradictions into a persisted 16-section report with clean `@media print` Save-as-PDF and `.md` download (no server-side binary PDF library required). |
-| **8. AI Research Memory & Comparison** (`/memory`) | Implemented | Timestamped non-destructive memory across scores, debates, forecasts, evidence, shocks, and reports with Previous vs. Current delta panel and historical score chart. |
-| **9. Daily AI Market Briefing** (`/briefing`) | Implemented | On-demand NIFTY 50, stock movements, verified developments, suspicious rumours, risk observations, research highlights, and honest live news (displays empty state instead of inventing news when feeds are unavailable). |
-| **10. Prediction Accountability** (`/forecast`) | Foundation Implemented | Persists forecasts with 28-day evaluation due dates, evaluates elapsed forecasts against actual stock & NIFTY 50 returns, computes Directional Accuracy & Mean Brier Score **only** once `>= 3` forecasts are evaluated (withheld otherwise; never fabricated). |
-| **Phase 1 Core Dashboard, Research Desk & News** | Preserved & Integrated | All Phase 1 endpoints, `S = 0.35F + 0.25N + 0.40M` engine, historical charts (`1D`–`1Y` + 20D SMA), risk metrics, news feed, and dual SQLite/PostgreSQL support preserved intact. |
+1. **Truthful Market Pipeline & Range-Isolated Cache:** Live NSE quotes, fundamentals, and historical OHLCV (`1D`–`5Y`) via `yfinance` stored per `(symbol, range_key)` in `market_history_cache` so ranges never overwrite each other.
+2. **Deterministic Research Desk:** `S = 0.35F + 0.25N + 0.40M` with proportional weight re-normalization for missing components (never substituting 0), integrating verified claims, accepted firewall events, verified passage sessions, and verified-source live news.
+3. **Multi-Agent Research Debate (`/debate`):** Bull Analyst, Bear Analyst, Risk Analyst, Round 2 Cross-Examination Rebuttals, and Chief Judge synthesis with `VerificationSession` integration, data-availability manifest, persisted sessions, and optional Gemini narrative refinement (`x-goog-api-key` header; deterministic fallback when unconfigured).
+4. **Four-Week Forecasting, Walk-Forward Backtesting & Honest Calibration (`/forecast`):** Deterministic 6-feature log-odds outperformance model vs. `^NSEI`, exact historical due-date closing price evaluation (handling NSE holidays cleanly without substituting live quotes), leakage-free chronological 20-trading-day walk-forward backtester with embargoed Platt Scaling and PAVA Isotonic Regression, preserving `Uncalibrated` unless out-of-sample Brier genuinely improves.
+5. **Passage-Level Evidence Verification (`/verify`):** Claim extraction with deduplication, sentence-aligned passage chunking, word + character 3-gram TF-IDF cosine + normalized numeric + contradiction cue matching (explicitly labeled non-neural; similarity is never equated with factual proof), 5-class classification, and 0–100 quality rubric.
+6. **Information Firewall, Safe PDF Ingestion & SHA-256 Integrity (`/verify`):** Central `ACCEPT` / `REQUEST VERIFICATION` / `QUARANTINE` / `REJECT` gate, expanded prompt-injection detection, safe UTF-8 text (`<= 250 KB`) and PDF (`<= 2 MB`, `<= 30 pages` via `pypdf`) uploads with raw-byte SHA-256 integrity records, and filterable audit logs.
+7. **Live Market Shock Simulator (`/shock`):** Predefined (`REAL_SHOCK`, `FAKE_SHOCK`, `POISONED_DOCUMENT`) and custom shock tests executing live through the firewall and connecting accepted events directly into the Research Desk News (`N`) scoring pipeline with transparent before/after deltas and hydrated historical `firewall_details`.
+8. **Educational Paper Portfolio & Stress Testing (`/portfolio`):** Multi-portfolio management with safe confirmation deletion, BUY / partial SELL / full SELL / REMOVE transactions, unique `(portfolio_id, stock_symbol)` constraint, live/cached P&L, Beta vs. NIFTY 50, Sharpe ratio (6.5% p.a. indicative Rf with zero-volatility guard), 6M performance curve vs. NIFTY 50, configurable risk guardrails, and 5-scenario educational stress testing.
+9. **16-Section AI Research Reports (`/reports`):** Persisted dossiers covering all 16 sections (including Section 7 deterministic score breakdown) with consistent server-side **PDF export (`fpdf2`)**, **16-section Markdown (`.md`) export**, and browser print view.
+10. **Research Memory & Daily Market Briefing (`/memory`, `/briefing`):** Longitudinal score, debate, forecast, evidence, shock, and report memory with previous-vs-current deltas (including debate-only sessions), live-news-consistent Daily Briefings, and idempotent tracked job logs (`POST /api/jobs/run`) for manual or external-cron execution.
 
 ---
 
-## 4. System Architecture
+## 2. System Architecture
 
 ```mermaid
 flowchart TD
     U[User Browser] --> FE["React 18 + Vite + Tailwind + Recharts (12 Integrated Views)"]
-    FE -->|"REST API (/api)"| API["FastAPI Backend (11 Modular Routers)"]
+    FE -->|"REST API (/api) + Optional X-Stockwise-Token"| API["FastAPI Backend (Rate-Limited, 11 Routers)"]
 
-    API --> MD[Market Data & Risk Engines]
-    API --> RE[Deterministic Research Engine]
-    API --> MA["Multi-Agent Orchestrator (Bull, Bear, Risk, Chief Judge)"]
-    API --> FC["4-Week Forecast & Accountability Engine"]
-    API --> EV["Passage Evidence Verifier (TF-IDF + Lexical)"]
-    API --> FW["Information Firewall, Prompt-Injection & SHA-256"]
-    API --> SH[Live Market Shock Simulator]
-    API --> PF[Paper Portfolio & Risk Limits]
-    API --> RP["Reports, Research Memory & Daily Briefing"]
+    API --> MD["Market Data & Range-Isolated Cache"]
+    API --> RE["Deterministic Research & Risk Engines"]
+    API --> MA["Multi-Agent Debate (Round 1 + Round 2 Rebuttal + Chief Judge)"]
+    API --> FC["4-Week Forecast, Walk-Forward Backtester & Calibration"]
+    API --> EV["Passage Evidence Verifier (TF-IDF + Char 3-Gram + Lexical)"]
+    API --> FW["Information Firewall, Safe PDF (pypdf) & SHA-256"]
+    API --> SH["Live Market Shock Simulator"]
+    API --> PF["Paper Portfolio, Beta/Sharpe & 5-Scenario Stress Lab"]
+    API --> RP["16-Section PDF/MD Reports, Memory, Briefing & Job Runner"]
 
     MD --> YF[Yahoo Finance / yfinance]
-    EV -->|"Pre-Hop SSRF-Guarded Fetch"| WEB[Public HTTP/HTTPS Sources]
-    MA -.->|"Optional when GEMINI_API_KEY set"| GEM[Google Gemini REST API]
+    EV -->|"IP-Pinned SSRF-Safe Client"| WEB[Public HTTP/HTTPS Sources]
+    MA -.->|"Optional x-goog-api-key"| GEM[Google Gemini REST API]
 
-    MD & RE & MA & FC & EV & FW & SH & PF & RP --> DB[("SQLite (Local) / PostgreSQL (Render)")]
+    MD & RE & MA & FC & EV & FW & SH & PF & RP --> DB[("SQLite (Local, PRAGMA FK=ON) / PostgreSQL (Render) + Alembic")]
 ```
 
-### Cloud Deployment Target Architecture
+### Planned Cloud Deployment Architecture (Not Yet Deployed)
 
 ```text
 React Frontend (Vercel Free)
         |
         v
-FastAPI Backend (Render Free Web Service)
+FastAPI Backend (Render Free Web Service + Alembic startup upgrade)
         |
         v
 PostgreSQL (Render Free)   [SQLite retained automatically for local development]
@@ -101,51 +70,42 @@ PostgreSQL (Render Free)   [SQLite retained automatically for local development]
 
 ---
 
-## 5. Technology Stack
+## 3. Technology Stack
 
 | Layer | Technologies |
 |---|---|
-| **Frontend** | React 18, Vite 5, React Router 6, Tailwind CSS 3, Recharts 2, Lucide React |
+| **Frontend** | React 18, Vite 5, React Router 6, Tailwind CSS 3, Recharts 2, Lucide React, Vitest + React Testing Library |
 | **Backend** | Python 3.11+, FastAPI, Uvicorn, Pydantic v2, Pydantic Settings |
-| **Database & ORM** | SQLAlchemy 2.0, **SQLite** (local dev), **PostgreSQL** (`psycopg2-binary`, Render) |
-| **Market Data & Analytics** | `yfinance`, `pandas`, `NumPy` |
-| **Verification & Security** | `httpx`, `BeautifulSoup4`, pure-Python TF-IDF cosine matcher, `hashlib` SHA-256 |
-| **Optional AI** | Google Gemini REST API (`GEMINI_API_KEY` optional; core operates deterministically without it) |
-| **Testing** | `pytest`, FastAPI `TestClient` |
+| **Database & Migrations** | SQLAlchemy 2.0, **Alembic**, **SQLite** (local dev, `PRAGMA foreign_keys=ON`), **PostgreSQL** (`psycopg2-binary`) |
+| **Market Data & Quant** | `yfinance`, `pandas`, `NumPy` (pure-NumPy Platt scaling & PAVA isotonic calibration) |
+| **Verification, Docs & Security** | `httpx` + IP-pinned `httpcore` SSRF backend, `BeautifulSoup4`, `defusedxml`, `pypdf`, `fpdf2`, `hashlib` SHA-256 |
+| **Optional AI** | Google Gemini REST API via `x-goog-api-key` header (completely optional; full deterministic fallback) |
+| **Testing** | `pytest` + FastAPI `TestClient` (backend), `Vitest` + `@testing-library/react` (frontend) |
 
 ---
 
-## 6. Database Schema (17 Tables — SQLite & PostgreSQL Compatible)
+## 4. Database Schema & Alembic Migrations (20 Tables)
 
-All Phase 1 tables are preserved non-destructively alongside Phase 2 additions created idempotently via `Base.metadata.create_all()`:
+All schemas are managed via **Alembic** (`backend/alembic/versions/0001_stockwise_complete_schema.py`) supporting non-destructive upgrades on existing local SQLite databases and clean provisioning on PostgreSQL:
 
-- **Phase 1 Core:** `evidence_claims`, `verification_history`, `research_history`, `market_cache`
+- **Core & Market Cache:** `evidence_claims`, `verification_history`, `research_history` *(with `risk_level`)*, `market_cache`, `market_history_cache` *(range-isolated `UNIQUE(symbol, range_key)`)*
 - **Multi-Agent Debate:** `research_sessions`, `agent_analyses`
-- **Forecasting & Accountability:** `forecasts`, `forecast_evaluations`
-- **Evidence & Firewall:** `verification_sessions`, `firewall_decisions`, `document_integrity_records`
-- **Market Shock:** `market_shock_events`
-- **Paper Portfolio:** `paper_portfolios`, `portfolio_holdings`, `portfolio_transactions`
-- **Reports & Briefings:** `research_reports`, `daily_briefings`
+- **Forecasting & Calibration:** `forecasts`, `forecast_evaluations`, `calibration_runs`
+- **Verification & Firewall:** `verification_sessions`, `firewall_decisions`, `document_integrity_records` *(FK -> `firewall_decisions.id`)*
+- **Market Shock:** `market_shock_events` *(FK -> `firewall_decisions.id`)*
+- **Paper Portfolio:** `paper_portfolios`, `portfolio_holdings` *(`UNIQUE(portfolio_id, stock_symbol)`)*, `portfolio_transactions`
+- **Intelligence & Jobs:** `research_reports` *(FKs -> `research_sessions.id`, `forecasts.id`)*, `daily_briefings`, `job_run_logs` *(`UNIQUE(job_name, run_key)`)*
+
+### Running Migrations Manually
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m alembic upgrade head
+```
 
 ---
 
-## 7. API Endpoints Summary (All Mounted Under `/api`)
-
-| Area | Endpoints |
-|---|---|
-| **Health & Market Data** | `GET /api/health`, `GET /api/stocks`, `GET /api/stocks/overview`, `GET /api/stocks/{symbol}`, `GET /api/stocks/{symbol}/history`, `GET /api/stocks/{symbol}/risk` |
-| **Research Desk & News** | `GET /api/research/{symbol}`, `GET /api/research/history`, `GET /api/news` |
-| **Classic Evidence & Demos** | `POST /api/evidence/verify`, `GET /api/evidence/claims`, `GET /api/evidence/claims/{id}`, `GET /api/evidence/history`, `GET /api/evidence/manipulation-demos` |
-| **Multi-Agent Debate** | `POST /api/debate/{symbol}`, `GET /api/debate/sessions`, `GET /api/debate/sessions/{id}` |
-| **Forecast & Accountability** | `POST /api/forecast/{symbol}`, `GET /api/forecast/accountability`, `POST /api/forecast/evaluate-due` |
-| **Passage Verification & Firewall** | `POST /api/firewall/verify-passages`, `GET /api/firewall/verification-sessions`, `POST /api/firewall/inspect`, `POST /api/firewall/inspect-document`, `GET /api/firewall/decisions`, `GET /api/firewall/documents` |
-| **Market Shock Simulator** | `GET /api/shock/scenarios`, `POST /api/shock/simulate`, `GET /api/shock/history` |
-| **Paper Portfolio** | `GET /api/portfolio`, `POST /api/portfolio`, `GET /api/portfolio/{id}`, `PUT /api/portfolio/{id}/limits`, `POST /api/portfolio/{id}/holdings`, `DELETE /api/portfolio/{id}/holdings/{holding_id}` |
-| **Reports, Memory & Briefing** | `POST /api/reports/{symbol}`, `GET /api/reports`, `GET /api/reports/detail/{id}`, `GET /api/memory/{symbol}`, `POST /api/briefing/generate`, `GET /api/briefing/latest`, `GET /api/briefing/history` |
-
----
-
-## 8. Local Setup & Running Instructions
+## 5. Local Setup & Running Instructions
 
 ### Backend (Windows PowerShell)
 
@@ -155,6 +115,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 Copy-Item .env.example .env
+.\.venv\Scripts\python.exe -m alembic upgrade head
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -166,67 +127,84 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173** (API Swagger Docs at **http://127.0.0.1:8000/docs**).
+Open **http://localhost:5173** (API Swagger Docs at **http://127.0.0.1:8000/docs**, Health at **http://127.0.0.1:8000/api/health**).
 
 ---
 
-## 9. Environment Variables
+## 6. Environment Variables
 
-- **Backend (`backend/.env`):** `APP_ENV`, `APP_HOST`, `APP_PORT`, `DATABASE_URL` (defaults to `sqlite:///./stockwise.db`; Render sets PostgreSQL automatically), `CORS_ORIGINS`, `MARKET_CACHE_TTL_SECONDS`, `HTTP_TIMEOUT_SECONDS`, optional `GEMINI_API_KEY`, `GEMINI_MODEL`, optional `NEWS_API_KEY`.
-- **Frontend (`frontend/.env`):** `VITE_API_BASE_URL` (leave blank locally to use Vite proxy; set to Render backend origin on Vercel). Never expose private keys or database URLs in `VITE_*` variables.
+### Backend (`backend/.env` — copy from [backend/.env.example](./backend/.env.example))
+
+| Variable | Purpose |
+|---|---|
+| `APP_ENV`, `APP_HOST`, `APP_PORT` | Runtime environment (`development` / `production`) and local bind |
+| `DATABASE_URL` | Defaults to `sqlite:///./stockwise.db`; Render injects PostgreSQL automatically |
+| `CORS_ORIGINS`, `CORS_ORIGIN_REGEX` | Explicit comma-separated allowed frontend origins (no placeholders in production) |
+| `MARKET_CACHE_TTL_SECONDS`, `HISTORY_DB_CACHE_TTL_SECONDS` | Memory and DB range-isolated history cache TTLs |
+| `HTTP_TIMEOUT_SECONDS` | Outbound fetch timeout (default `8s`) |
+| `RATE_LIMIT_ENABLED`, `RATE_LIMIT_DEFAULT_PER_MINUTE`, `RATE_LIMIT_EXPENSIVE_PER_MINUTE` | Sliding-window API rate-limiting quotas |
+| `ACCESS_CONTROL_MODE`, `DEMO_ACCESS_TOKEN` | `open_local` for local dev; `demo_token` enforces `X-Stockwise-Token` / `Bearer` on mutating & job routes |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Optional Gemini narrative refinement (passed via `x-goog-api-key` header) |
+| `NEWS_API_KEY` | Optional NewsAPI key (passed via `X-Api-Key` header; falls back to `defusedxml`-parsed Google News RSS) |
+
+### Frontend (`frontend/.env` — copy from [frontend/.env.example](./frontend/.env.example))
+
+- `VITE_API_BASE_URL` — Leave empty locally to use Vite's `/api` proxy; set to your Render backend origin on Vercel. Never expose private keys or database URLs in `VITE_*` variables.
 
 ---
 
-## 10. Testing & Verification Commands
+## 7. Testing & Verification Commands
 
 ```powershell
-# Backend unit & API tests (deterministic mocked fixtures, isolated in-memory SQLite)
+# Backend tests (pytest + FastAPI TestClient, isolated SQLite with PRAGMA foreign_keys=ON)
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 
-# Frontend production build verification
+# Frontend unit & integration tests (Vitest + React Testing Library)
 cd ..\frontend
+npm test
+
+# Frontend production bundle verification
 npm run build
 ```
 
 ---
 
-## 11. Security & Reliability Highlights
+## 8. Security Hardening & Known Limitations
 
-- **Pre-Hop SSRF Redirect Protection:** Validates initial URLs and every redirect hop before sending requests; blocks `localhost`, loopback, link-local, and RFC-1918 private networks.
-- **Prompt-Injection Firewall:** Detects instruction overrides, secret-exfiltration commands, role hijacks, and XML/delimiter spoofing; isolates untrusted text from AI system prompts.
-- **Safe Text Uploads & SHA-256 Integrity:** Restricts uploads to UTF-8 text formats (`<= 256 KB`), blocks executables and path traversal, and logs SHA-256 hashes (explicitly noting hashes verify integrity, not claim authenticity).
-- **Safe External Link Rendering:** Non-HTTP(S) submitted strings are preserved verbatim for auditability without being rendered as clickable links.
-- **Render Cold-Start Resilience:** Frontend uses 65s timeouts and slow-request wake-up banners (`>4s`) to handle Render Free Tier 15-minute spin-downs cleanly.
+### Implemented Safeguards
+- **SSRF & DNS-Rebinding Mitigation:** Pre-hop redirect validation + IP-pinned `httpcore.SyncBackend` resolving and validating public IPs at TCP connect time (including RFC 6052 NAT64 and IPv4-mapped IPv6 unwrapping).
+- **Safe XML & PDF Parsing:** `defusedxml` with 1 MB feed cap for RSS; `pypdf` with `%PDF-` header check, 2 MB / 30-page caps, encryption/malformed rejection, and raw-byte SHA-256 logging.
+- **Header-Only API Credentials & Sanitized Errors:** Gemini (`x-goog-api-key`) and NewsAPI (`X-Api-Key`) keys are never placed in query strings; internal exceptions are logged server-side without returning raw `str(exc)` to clients.
+- **API Abuse & Controlled Demo Protection:** Per-IP sliding-window rate limiting (`429` + `Retry-After`) and optional `ACCESS_CONTROL_MODE=demo_token` guarding mutating portfolio, backtest, and job endpoints.
+- **Frontend Safety & Accessibility:** `safeExternalUrl()` guards all external links against unsafe schemes; interactive tables and dialogs support keyboard navigation and ARIA semantics.
 
----
-
-## 12. Known Limitations & Remaining Work to 100%
-
-- Coverage remains focused on 3 large-cap NSE stocks (`RELIANCE.NS`, `HDFCBANK.NS`, `INFY.NS`) + `^NSEI`.
-- Four-week outperformance probabilities are **uncalibrated experimental model estimates** until walk-forward historical calibration is implemented.
-- Passage verification uses **TF-IDF cosine + lexical/numeric rules** (non-neural) on public HTML/text pages and does not parse JS-only SPAs, paywalled articles, or raw regulatory PDFs automatically.
-- Reports provide clean `@media print` Save-as-PDF and Markdown export rather than server-side binary PDF rendering.
-- Forecast accountability metrics require at least 3 genuinely elapsed 28-day forecasts before displaying accuracy or Brier scores.
-- Alembic migrations, automated Evidence Ablation sensitivity sweeps, and expanded Nifty 50/500 coverage remain for Phase 3.
+### Honest Limitations
+- **No Multi-User Authentication Yet:** `demo_token` mode protects a controlled single-workspace demo, not multi-tenant user accounts. Full public multi-user deployment requires OAuth/JWT user accounts and per-user data scoping.
+- **Market Scope:** Focused on `RELIANCE.NS`, `HDFCBANK.NS`, `INFY.NS`, and `^NSEI` using public Yahoo Finance data (which may carry exchange delays).
+- **Verification & Prompt Injection:** Passage verification uses deterministic word + character 3-gram TF-IDF + lexical/numeric rules (non-neural) and does not fetch direct SEBI/NSE/BSE filing PDFs automatically. Rule-based prompt-injection detection lowers risk but cannot guarantee 100% immunity against novel attacks.
+- **Forecasting & Calibration:** Walk-forward backtesting evaluates price/risk technical features chronologically; live forecasts remain explicitly labeled `Uncalibrated` unless a persisted backtest validates out-of-sample Brier improvement.
+- **Scheduling on Free Hosting:** Render Free Web Services sleep after ~15 minutes of inactivity; run `POST /api/jobs/run` manually or via an external cron trigger (e.g., GitHub Actions) rather than relying on an in-process timer.
 
 ---
 
-## 13. AI Tools & Development Disclosure
+## 9. Cloud Deployment Preparation (Render + PostgreSQL + Vercel)
 
-- **Development Environment:** Antigravity IDE.
-- **AI Coding Assistance:** AI-assisted software engineering tools were used for architecture design, implementation, testing, and documentation review.
-- **Runtime AI Role:** Optional Google Gemini integration refines narratives strictly over verified internal summaries when `GEMINI_API_KEY` is configured. All scoring, forecasting, TF-IDF matching, firewall rules, SHA-256 hashing, and portfolio risk math execute deterministically in Python.
-
----
-
-## 14. Educational Disclaimer
-
-STOCKWISE AI is built strictly for educational research, experimentation, and simulated paper-trading workflows. It does **not** execute real-money trades, connect to brokerage accounts, provide SEBI-registered investment advice, or guarantee market returns.
+1. **Render Backend + PostgreSQL:** Connect this GitHub repo using [render.yaml](./render.yaml). Set `CORS_ORIGINS` (your exact Vercel URL), `ACCESS_CONTROL_MODE=demo_token`, `DEMO_ACCESS_TOKEN`, and optional `GEMINI_API_KEY` / `NEWS_API_KEY` in the Render Dashboard. Startup runs `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT`.
+2. **Vercel Frontend:** Import `frontend/` as root directory (`npm run build`, output `dist`, SPA routing configured in [frontend/vercel.json](./frontend/vercel.json)) and set `VITE_API_BASE_URL` to your Render backend URL.
+3. **Free-Tier Notes:** Render Free Web Services experience 30–60s cold starts after 15 min idle (frontend handles this with 65s timeout + wake-up banner), and Render Free PostgreSQL expires after 30 days (1 GB cap).
 
 ---
 
-## 15. Contributor and License
+## 10. AI Tools Disclosure & Educational Disclaimer
+
+- **Development Environment:** Antigravity IDE with AI coding assistance for engineering, testing, security review, and documentation.
+- **Runtime AI Role:** Optional Google Gemini integration refines narratives strictly over verified internal summaries. All scoring, backtesting, calibration, TF-IDF matching, firewall checks, SHA-256 hashing, and portfolio risk analytics execute deterministically in Python.
+- **Educational Disclaimer:** STOCKWISE AI is strictly for educational financial research and simulated paper-trading workflows. It does **not** execute real trades, connect to brokerages, provide SEBI-registered advice, or guarantee investment outcomes.
+
+---
+
+## 11. Contributor and License
 
 ### 👨‍💻 Contributor
 

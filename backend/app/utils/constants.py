@@ -50,6 +50,8 @@ CHART_RANGE_CONFIG: Dict[str, Tuple[str, str, str]] = {
     "3M": ("3mo", "1d", "3 Months (Daily)"),
     "6M": ("6mo", "1d", "6 Months (Daily)"),
     "1Y": ("1y", "1d", "1 Year (Daily)"),
+    "2Y": ("2y", "1d", "2 Years (Daily)"),
+    "5Y": ("5y", "1d", "5 Years (Daily)"),
 }
 
 # Research score nominal weights: S = 0.35F + 0.25N + 0.40M

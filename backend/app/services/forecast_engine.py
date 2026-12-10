@@ -27,7 +27,17 @@ import pandas as pd
 from sqlalchemy.orm import Session
 
 from app.models.forecast import ForecastEvaluation, ForecastRecord
-from app.services.market_data import get_stock_fundamentals, get_stock_history, get_stock_quote
+from app.services.backtest_engine import (
+    apply_isotonic_pava,
+    apply_platt_scaling,
+    get_latest_calibration_run,
+)
+from app.services.market_data import (
+    get_historical_close_for_date,
+    get_stock_fundamentals,
+    get_stock_history,
+    get_stock_quote,
+)
 from app.services.research_engine import _score_fundamental_component, _score_news_component
 from app.services.risk_engine import (
     compute_annualized_volatility,
@@ -231,6 +241,12 @@ def generate_four_week_forecast(
     available_keys = [k for k, v in feature_scores.items() if v is not None]
     coverage_ratio = sum(weights[k] for k in available_keys)
 
+    is_calibrated = False
+    estimate_label = "Experimental Model Estimate (Uncalibrated)"
+    calibration_note_used = (
+        "Probability estimate is an experimental uncalibrated model output (run Walk-Forward Backtest to validate calibration)."
+    )
+
     if coverage_ratio < 0.30:
         outperform_prob: Optional[float] = None
         directional_outlook = "INSUFFICIENT_DATA"
@@ -240,8 +256,30 @@ def generate_four_week_forecast(
         weighted_signal = sum((weights[k] / coverage_ratio) * float(feature_scores[k]) for k in available_keys)
         # Shrink conservatively toward neutral (0.0) when feature coverage is incomplete
         damped_z = weighted_signal * coverage_ratio * 1.45
-        raw_prob = 1.0 / (1.0 + math.exp(-damped_z))
-        outperform_prob = round(_clamp(raw_prob, 0.15, 0.85), 4)
+        raw_prob = round(_clamp(1.0 / (1.0 + math.exp(-damped_z)), 0.15, 0.85), 4)
+        outperform_prob = raw_prob
+
+        # Apply validated walk-forward calibration ONLY if a persisted CalibrationRun earned is_calibrated=True
+        latest_cal = get_latest_calibration_run(db)
+        if latest_cal and latest_cal.is_calibrated:
+            if latest_cal.calibration_method == "ISOTONIC_PAVA":
+                iso_bins = json.loads(latest_cal.isotonic_bins_json or "[]")
+                if iso_bins:
+                    outperform_prob = apply_isotonic_pava(raw_prob, iso_bins)
+                    is_calibrated = True
+                    estimate_label = "Walk-Forward Calibrated Estimate (Isotonic PAVA)"
+                    calibration_note_used = (
+                        f"Calibrated via Isotonic PAVA from walk-forward backtest #{latest_cal.id} "
+                        f"(OOS Brier {latest_cal.calibrated_brier:.4f} vs uncalibrated {latest_cal.uncalibrated_brier:.4f})."
+                    )
+            elif latest_cal.platt_a is not None and latest_cal.platt_b is not None:
+                outperform_prob = apply_platt_scaling(damped_z, latest_cal.platt_a, latest_cal.platt_b)
+                is_calibrated = True
+                estimate_label = "Walk-Forward Calibrated Estimate (Platt Scaling)"
+                calibration_note_used = (
+                    f"Calibrated via Platt Scaling from walk-forward backtest #{latest_cal.id} "
+                    f"(OOS Brier {latest_cal.calibrated_brier:.4f} vs uncalibrated {latest_cal.uncalibrated_brier:.4f})."
+                )
 
         if outperform_prob >= 0.56:
             directional_outlook = "OUTPERFORM"
@@ -259,9 +297,7 @@ def generate_four_week_forecast(
 
     if not risk_warnings:
         risk_warnings.append("Equity outperformance over 4 weeks is subject to macro, RBI policy, and earnings surprises.")
-    data_limitations.append(
-        "Probability estimate is an experimental uncalibrated model output (not a calibrated statistical probability)."
-    )
+    data_limitations.append(calibration_note_used)
 
     now = _utc_now()
     due_at = now + timedelta(days=HORIZON_DAYS)
@@ -293,8 +329,8 @@ def generate_four_week_forecast(
             horizon_label="4 Weeks (28 Calendar Days)",
             evaluation_due_at=due_at,
             outperform_probability=outperform_prob,
-            is_calibrated=False,
-            estimate_label="Experimental Model Estimate (Uncalibrated)",
+            is_calibrated=is_calibrated,
+            estimate_label=estimate_label,
             directional_outlook=directional_outlook,
             confidence_level=confidence_level,
             baseline_stock_price=baseline_stock_price,
@@ -335,8 +371,8 @@ def generate_four_week_forecast(
         "horizon_label": "4 Weeks (28 Calendar Days)",
         "evaluation_due_at": _utc_iso(due_at),
         "outperform_probability": outperform_prob,
-        "is_calibrated": False,
-        "estimate_label": "Experimental Model Estimate (Uncalibrated)",
+        "is_calibrated": is_calibrated,
+        "estimate_label": estimate_label,
         "directional_outlook": directional_outlook,
         "confidence_level": confidence_level,
         "baseline_stock_price": baseline_stock_price,
@@ -407,7 +443,11 @@ def serialize_forecast(rec: ForecastRecord) -> Dict[str, Any]:
 
 
 def evaluate_due_forecasts(db: Session) -> int:
-    """Evaluate any stored PENDING forecasts whose 28-day horizon has elapsed against actual market quotes."""
+    """Evaluate any stored PENDING forecasts whose 28-day horizon has elapsed against the exact
+    historical closing prices on evaluation_due_at (or next trading session for NSE holidays).
+
+    Never substitutes today's live quote for a historical evaluation date.
+    """
     now = _utc_now()
     pending_rows = (
         db.query(ForecastRecord)
@@ -437,15 +477,17 @@ def evaluate_due_forecasts(db: Session) -> int:
             ev.outcome_summary = "Cannot evaluate forecast: baseline stock or NIFTY 50 price was missing."
             continue
 
-        s_quote = get_stock_quote(rec.stock_symbol, db=db)
-        b_quote = get_stock_quote(rec.benchmark_symbol, db=db)
-        s_price = s_quote.get("current_price")
-        b_price = b_quote.get("current_price")
+        s_price, s_date, s_note = get_historical_close_for_date(rec.stock_symbol, due, db=db)
+        b_price, b_date, b_note = get_historical_close_for_date(rec.benchmark_symbol, due, db=db)
 
         if s_price is None or b_price is None:
             ev.status = "INSUFFICIENT_DATA"
             ev.evaluated_at = now
-            ev.outcome_summary = "Horizon elapsed, but actual closing prices could not be retrieved for evaluation."
+            ev.outcome_summary = (
+                f"Horizon elapsed on {due.strftime('%Y-%m-%d')} UTC, but reproducible historical closing "
+                f"candles were unavailable ({s_note if s_price is None else b_note}). "
+                "Current live quotes are intentionally never substituted for historical due dates."
+            )
             continue
 
         s_ret = round(((s_price - rec.baseline_stock_price) / rec.baseline_stock_price) * 100.0, 2)
@@ -469,7 +511,8 @@ def evaluate_due_forecasts(db: Session) -> int:
         ev.predicted_direction_correct = direction_correct
         ev.brier_score = brier
         ev.outcome_summary = (
-            f"Evaluated: {rec.stock_symbol} returned {s_ret:+.2f}% vs NIFTY 50 {b_ret:+.2f}% "
+            f"Evaluated on historical close ({rec.stock_symbol} {s_date}, NIFTY 50 {b_date} for due date "
+            f"{due.strftime('%Y-%m-%d')}): stock {s_ret:+.2f}% vs NIFTY 50 {b_ret:+.2f}% "
             f"(excess {excess:+.2f}%; {'Outperformed' if outperformed else 'Underperformed'}; Brier {brier:.4f})."
         )
         evaluated_now += 1
