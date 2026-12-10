@@ -18,100 +18,12 @@ import {
 import { StatusBadge } from '../components/StatusBadge';
 import { EmptyPanel, ErrorPanel, LoadingPanel } from '../components/StateFeedback';
 
-function reportToMarkdown(report) {
-  const s = report.sections || {};
-  const hist = s['6_historical_performance'] || {};
-  const rscore = s['7_research_score'] || {};
-  const evRefs = s['12_evidence_references'] || [];
-  const contra = s['13_contradictory_and_quarantined_evidence'] || [];
-  const lims = s['14_data_limitations'] || [];
-
-  const fmtComp = (comp, label) => {
-    if (!comp || !comp.available) return `- ${label}: UNAVAILABLE (effective weight 0%)`;
-    return `- ${label}: ${comp.score >= 0 ? '+' : ''}${Number(comp.score).toFixed(4)} (nominal ${Math.round(
-      (comp.nominal_weight || 0) * 100
-    )}%, effective ${((comp.effective_weight || 0) * 100).toFixed(1)}%)`;
-  };
-
-  const lines = [
-    `# ${report.report_title}`,
-    `**Generated:** ${report.generated_at}`,
-    `**Stock:** ${report.company_name} (${report.stock_symbol}) · Sector: ${s['2_stock_identity']?.sector || 'N/A'}`,
-    '',
-    '## 4. Executive Summary',
-    report.executive_summary || '',
-    '',
-    '## 5. Market Overview',
-    `- Price: ${s['5_market_overview']?.current_price ?? 'Unavailable'} (${s['5_market_overview']?.data_status ?? 'UNKNOWN'})`,
-    `- Previous Close: ${s['5_market_overview']?.previous_close ?? 'Unavailable'}`,
-    `- Change: ${s['5_market_overview']?.percent_change ?? 'N/A'}%`,
-    '',
-    '## 6. Historical Performance',
-    `- Window: ${hist.window || '6M'}`,
-    `- Period Change: ${hist.period_change_pct ?? 'N/A'}%`,
-    `- 5D / 20D Move: ${hist.recent_change_5d_pct ?? 'N/A'}% / ${hist.recent_change_20d_pct ?? 'N/A'}%`,
-    `- Trend Summary: ${hist.trend_summary || 'Unavailable'}`,
-    '',
-    '## 7. Deterministic Research Score',
-    `- Formula: ${rscore.formula || 'S = 0.35F + 0.25N + 0.40M'}`,
-    `- Overall Score: ${rscore.overall_score ?? 'Unavailable'} (${rscore.signal_label || ''})`,
-    fmtComp(rscore.fundamental, 'Fundamental (F)'),
-    fmtComp(rscore.news, 'Verified News (N)'),
-    fmtComp(rscore.market, 'Market (M)'),
-    `- Weight Handling: ${rscore.weight_handling_explanation || 'Standard'}`,
-    '',
-    '## 8. Bullish Analysis',
-    s['8_bullish_analysis']?.thesis || '',
-    ...(s['8_bullish_analysis']?.supporting_arguments || []).map((a) => `- ${a}`),
-    '',
-    '## 9. Bearish Analysis',
-    s['9_bearish_analysis']?.thesis || '',
-    ...(s['9_bearish_analysis']?.supporting_arguments || []).map((a) => `- ${a}`),
-    '',
-    '## 10. Risk Analysis',
-    `- Classification: ${s['10_risk_analysis']?.risk_metrics?.risk_level || 'Unavailable'}`,
-    `- Volatility: ${s['10_risk_analysis']?.risk_metrics?.historical_volatility_pct ?? 'N/A'}%`,
-    `- Max Drawdown: ${s['10_risk_analysis']?.risk_metrics?.max_drawdown_pct ?? 'N/A'}%`,
-    `- Risk Agent: ${s['10_risk_analysis']?.risk_agent?.thesis || ''}`,
-    '',
-    '## 11. Four-Week Forecast & Assumptions',
-    `- Outperform Probability: ${
-      s['11_forecast_and_assumptions']?.outperform_probability !== null &&
-      s['11_forecast_and_assumptions']?.outperform_probability !== undefined
-        ? `${(s['11_forecast_and_assumptions'].outperform_probability * 100).toFixed(1)}%`
-        : 'Insufficient Data'
-    } (${s['11_forecast_and_assumptions']?.estimate_label || ''})`,
-    `- Methodology: ${s['11_forecast_and_assumptions']?.methodology || ''}`,
-    '',
-    `## 12. Evidence References (${evRefs.length})`,
-    ...(evRefs.length > 0
-      ? evRefs.map((ev) => `- [${ev.ref_id}] (${ev.trust_status}) ${ev.summary} — Source: ${ev.source}`)
-      : ['- No verified evidence references attached.']),
-    '',
-    `## 13. Contradictory & Quarantined Evidence (${contra.length})`,
-    ...(contra.length > 0
-      ? contra.map((ev) => `- [${ev.status}] ${ev.summary} — ${ev.reason || ''}`)
-      : ['- No contradicted or quarantined items logged for this stock.']),
-    '',
-    '## 14. Data Limitations',
-    ...(lims.length > 0 ? lims.map((l) => `- ${l}`) : ['- Standard public market-data limitations apply.']),
-    '',
-    '## 15. Chief Judge Final Conclusion',
-    s['15_final_ai_research_conclusion']?.chief_judge?.final_thesis || '',
-    '',
-    s['15_final_ai_research_conclusion']?.chief_judge?.final_explanation || '',
-    '',
-    '## 16. Educational Disclaimer',
-    report.disclaimer || '',
-  ];
-  return lines.join('\n');
-}
-
 export function ReportsPage() {
   const [symbol, setSymbol] = useState('RELIANCE.NS');
   const [reports, setReports] = useState([]);
   const [activeReport, setActiveReport] = useState(null);
   const [generating, setGenerating] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -158,16 +70,22 @@ export function ReportsPage() {
     }
   };
 
-  const handleDownloadMarkdown = () => {
+  const handleExport = async (format) => {
     if (!activeReport) return;
-    const md = reportToMarkdown(activeReport);
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `STOCKWISE-Report-${activeReport.stock_symbol}-${activeReport.id}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setExportingFormat(format);
+    setError(null);
+    try {
+      const ext = format === 'md' ? 'md' : 'pdf';
+      await api.downloadReportExport(
+        activeReport.id,
+        ext,
+        `STOCKWISE-Report-${activeReport.stock_symbol}-${activeReport.id}.${ext}`
+      );
+    } catch (err) {
+      setError(err);
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   const s = activeReport?.sections || {};
@@ -296,20 +214,30 @@ export function ReportsPage() {
                   </p>
                 </div>
                 <div className="no-print flex flex-wrap gap-2">
-                  <a
-                    href={api.getReportExportUrl(activeReport.id, 'pdf')}
-                    download={`STOCKWISE-Report-${activeReport.stock_symbol}-${activeReport.id}.pdf`}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download PDF
-                  </a>
                   <button
                     type="button"
-                    onClick={handleDownloadMarkdown}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                    disabled={exportingFormat !== null}
+                    onClick={() => handleExport('pdf')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-emerald-600 dark:hover:bg-emerald-500"
                   >
-                    <Download className="h-3.5 w-3.5" />
+                    {exportingFormat === 'pdf' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    Download PDF
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingFormat !== null}
+                    onClick={() => handleExport('md')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  >
+                    {exportingFormat === 'md' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
                     Download .md
                   </button>
                   <button

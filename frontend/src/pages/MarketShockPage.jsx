@@ -24,9 +24,12 @@ export function MarketShockPage() {
   const [scenarios, setScenarios] = useState([]);
   const [history, setHistory] = useState([]);
   const [activeEvent, setActiveEvent] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [scenariosLoading, setScenariosLoading] = useState(true);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [runningKey, setRunningKey] = useState(null);
-  const [error, setError] = useState(null);
+  const [scenariosError, setScenariosError] = useState(null);
+  const [historyError, setHistoryError] = useState(null);
+  const [simulationError, setSimulationError] = useState(null);
 
   // Custom event form
   const [customTitle, setCustomTitle] = useState('');
@@ -35,19 +38,35 @@ export function MarketShockPage() {
   const [customUrl, setCustomUrl] = useState('');
   const [customSymbol, setCustomSymbol] = useState('RELIANCE.NS');
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadScenarios = useCallback(async () => {
+    setScenariosLoading(true);
+    setScenariosError(null);
     try {
-      const [sc, hist] = await Promise.all([api.getShockScenarios(), api.getShockHistory(25)]);
+      const sc = await api.getShockScenarios();
       setScenarios(Array.isArray(sc) ? sc : []);
-      setHistory(Array.isArray(hist) ? hist : []);
     } catch (err) {
-      setError(err);
+      setScenariosError(err);
     } finally {
-      setLoading(false);
+      setScenariosLoading(false);
     }
   }, []);
+
+  const loadHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const hist = await api.getShockHistory(25);
+      setHistory(Array.isArray(hist) ? hist : []);
+    } catch (err) {
+      setHistoryError(err);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  const loadData = useCallback(async () => {
+    await Promise.all([loadScenarios(), loadHistory()]);
+  }, [loadScenarios, loadHistory]);
 
   useEffect(() => {
     loadData();
@@ -55,14 +74,13 @@ export function MarketShockPage() {
 
   const handleRunScenario = async (scenarioKey) => {
     setRunningKey(scenarioKey);
-    setError(null);
+    setSimulationError(null);
     try {
       const res = await api.simulateMarketShock({ scenario_key: scenarioKey });
       setActiveEvent(res);
-      const hist = await api.getShockHistory(25);
-      setHistory(Array.isArray(hist) ? hist : []);
+      await loadHistory();
     } catch (err) {
-      setError(err);
+      setSimulationError(err);
     } finally {
       setRunningKey(null);
     }
@@ -71,11 +89,11 @@ export function MarketShockPage() {
   const handleRunCustom = async (e) => {
     e.preventDefault();
     if (customText.trim().length < 10) {
-      setError(new Error('Please enter a custom shock event description of at least 10 characters.'));
+      setSimulationError(new Error('Please enter a custom shock event description of at least 10 characters.'));
       return;
     }
     setRunningKey('custom');
-    setError(null);
+    setSimulationError(null);
     try {
       const res = await api.simulateMarketShock({
         shock_category: customCategory,
@@ -85,17 +103,16 @@ export function MarketShockPage() {
         affected_symbols: [customSymbol],
       });
       setActiveEvent(res);
-      const hist = await api.getShockHistory(25);
-      setHistory(Array.isArray(hist) ? hist : []);
+      await loadHistory();
     } catch (err) {
-      setError(err);
+      setSimulationError(err);
     } finally {
       setRunningKey(null);
     }
   };
 
-  if (loading && scenarios.length === 0) {
-    return <LoadingPanel message="Loading Market Shock Simulator scenarios and history..." />;
+  if (scenariosLoading && scenarios.length === 0) {
+    return <LoadingPanel message="Loading Market Shock Simulator evaluation scenarios..." />;
   }
 
   return (
@@ -115,7 +132,8 @@ export function MarketShockPage() {
         </div>
       </div>
 
-      {error && <ErrorPanel title="Market Shock Simulator error" error={error} onRetry={loadData} />}
+      {scenariosError && <ErrorPanel title="Failed to load Market Shock scenarios" error={scenariosError} onRetry={loadScenarios} />}
+      {simulationError && <ErrorPanel title="Market Shock simulation error" error={simulationError} onRetry={loadData} />}
 
       {/* 3 Predefined Judge Scenarios */}
       <section>
@@ -416,7 +434,19 @@ export function MarketShockPage() {
             </h2>
           </div>
         </div>
-        {history.length === 0 ? (
+        {historyError ? (
+          <div className="p-5">
+            <ErrorPanel
+              title="Market Shock history requires access token"
+              error={historyError}
+              onRetry={loadHistory}
+            />
+          </div>
+        ) : historyLoading ? (
+          <div className="p-5">
+            <LoadingPanel message="Loading Market Shock history..." />
+          </div>
+        ) : history.length === 0 ? (
           <div className="p-5">
             <EmptyPanel
               title="No Market Shock simulations executed yet"

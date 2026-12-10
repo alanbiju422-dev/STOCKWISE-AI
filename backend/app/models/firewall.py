@@ -20,8 +20,8 @@ class VerificationSession(Base):
     id = Column(Integer, primary_key=True, index=True)
     submitted_text = Column(Text, nullable=False)
     source_url = Column(Text, nullable=True)
-    source_title = Column(String(255), nullable=True)
-    publisher = Column(String(160), nullable=True)
+    source_title = Column(String(512), nullable=True)
+    publisher = Column(String(255), nullable=True)
     publication_date = Column(String(64), nullable=True)
     related_symbol = Column(String(32), nullable=True, index=True)
 
@@ -29,7 +29,7 @@ class VerificationSession(Base):
     evidence_quality_score = Column(Float, nullable=False, default=0.0)
     evidence_quality_breakdown_json = Column(Text, nullable=False, default="{}")
     matching_method = Column(
-        String(120),
+        String(255),
         nullable=False,
         default="TF-IDF Cosine Similarity + Lexical/Numeric Matching (Non-Neural)",
     )
@@ -47,7 +47,7 @@ class FirewallDecision(Base):
     id = Column(Integer, primary_key=True, index=True)
     source_channel = Column(String(40), nullable=False, index=True)
     related_symbol = Column(String(32), nullable=True, index=True)
-    submitted_title = Column(String(255), nullable=True)
+    submitted_title = Column(String(512), nullable=True)
     raw_content = Column(Text, nullable=False)
     source_url = Column(Text, nullable=True)
     source_domain = Column(String(255), nullable=True)

@@ -37,7 +37,7 @@ export function ForecastPage() {
   const [activeForecast, setActiveForecast] = useState(null);
   const [accountability, setAccountability] = useState(null);
   const [calibration, setCalibration] = useState(null);
-  const [backtestRange, setBacktestRange] = useState('2Y');
+  const [backtestRange, setBacktestRange] = useState('5Y');
   const [runningBacktest, setRunningBacktest] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
@@ -525,6 +525,7 @@ export function ForecastPage() {
                     </span>
                     <span className="font-mono text-[11px] text-slate-500">
                       Method: {calibration.calibration_method} · Lookback: {calibration.lookback_range}
+                      {calibration.feature_schema_version ? ` · Schema: ${calibration.feature_schema_version}` : ''}
                     </span>
                   </div>
                   <p className="text-slate-700 dark:text-slate-300">{calibration.calibration_reason}</p>
@@ -590,6 +591,94 @@ export function ForecastPage() {
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
+                </div>
+              )}
+
+              {/* Per-Symbol & Per-Period Out-of-Sample Breakdown Tables (DEF-08) */}
+              {(Object.keys(calibration.per_symbol_metrics || {}).length > 0 ||
+                (calibration.period_metrics || []).length > 0) && (
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {Object.keys(calibration.per_symbol_metrics || {}).length > 0 && (
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800">
+                      <div className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                        Per-Symbol Out-of-Sample Breakdown
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="border-b border-slate-100 text-[10px] uppercase text-slate-400 dark:border-slate-800">
+                            <tr>
+                              <th className="px-3 py-2">Symbol</th>
+                              <th className="px-3 py-2">Obs</th>
+                              <th className="px-3 py-2">Brier</th>
+                              <th className="px-3 py-2">MAE</th>
+                              <th className="px-3 py-2">Dir. Acc.</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {Object.entries(calibration.per_symbol_metrics).map(([symKey, m]) => (
+                              <tr key={symKey}>
+                                <td className="px-3 py-2 font-mono font-semibold text-accent-600 dark:text-emerald-400">
+                                  {symKey}
+                                </td>
+                                <td className="metric-value px-3 py-2">{m.observations}</td>
+                                <td className="metric-value px-3 py-2">
+                                  {m.brier !== null && m.brier !== undefined ? Number(m.brier).toFixed(4) : '—'}
+                                </td>
+                                <td className="metric-value px-3 py-2">
+                                  {m.mae !== null && m.mae !== undefined ? Number(m.mae).toFixed(3) : '—'}
+                                </td>
+                                <td className="metric-value px-3 py-2">
+                                  {m.directional_accuracy_pct !== null && m.directional_accuracy_pct !== undefined
+                                    ? `${m.directional_accuracy_pct}%`
+                                    : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {(calibration.period_metrics || []).length > 0 && (
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800">
+                      <div className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                        Chronological Period Breakdown
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="border-b border-slate-100 text-[10px] uppercase text-slate-400 dark:border-slate-800">
+                            <tr>
+                              <th className="px-3 py-2">Period</th>
+                              <th className="px-3 py-2">Obs</th>
+                              <th className="px-3 py-2">Brier</th>
+                              <th className="px-3 py-2">RMSE</th>
+                              <th className="px-3 py-2">Dir. Acc.</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                            {calibration.period_metrics.map((pm) => (
+                              <tr key={pm.period}>
+                                <td className="px-3 py-2 font-mono font-semibold">{pm.period}</td>
+                                <td className="metric-value px-3 py-2">{pm.observations}</td>
+                                <td className="metric-value px-3 py-2">
+                                  {pm.brier !== null && pm.brier !== undefined ? Number(pm.brier).toFixed(4) : '—'}
+                                </td>
+                                <td className="metric-value px-3 py-2">
+                                  {pm.rmse !== null && pm.rmse !== undefined ? Number(pm.rmse).toFixed(3) : '—'}
+                                </td>
+                                <td className="metric-value px-3 py-2">
+                                  {pm.directional_accuracy_pct !== null && pm.directional_accuracy_pct !== undefined
+                                    ? `${pm.directional_accuracy_pct}%`
+                                    : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

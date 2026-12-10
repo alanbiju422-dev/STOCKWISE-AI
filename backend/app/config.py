@@ -2,10 +2,12 @@
 
 from functools import lru_cache
 from typing import List, Optional
+from urllib.parse import urlsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_SQLITE_URL = "sqlite:///./stockwise.db"
+LOCALHOST_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 class Settings(BaseSettings):
@@ -18,7 +20,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "STOCKWISE AI API"
-    app_version: str = "0.3.0-complete"
+    app_version: str = "0.4.0-demo-ready"
     app_env: str = "development"
     app_host: str = "127.0.0.1"
     app_port: int = 8000
@@ -27,8 +29,10 @@ class Settings(BaseSettings):
 
     # Empty or unset DATABASE_URL falls back cleanly to local SQLite
     database_url: str = DEFAULT_SQLITE_URL
+    # In production, prefer Alembic migrations (`alembic upgrade head`) over create_all
+    auto_create_tables_on_startup: Optional[bool] = None
 
-    # Comma-separated allowed origins (never leave placeholder URLs in production)
+    # Comma-separated allowed origins (never leave placeholder or localhost-only URLs in production)
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
     cors_origin_regex: str = ""
 
@@ -41,21 +45,39 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.0-flash"
     news_api_key: str = ""
 
-    # API rate limiting (H6)
+    # API rate limiting (H6 / DEF-05 / AUDIT-003)
     rate_limit_enabled: bool = True
     rate_limit_default_per_minute: int = 120
     rate_limit_expensive_per_minute: int = 25
+    rate_limit_auth_per_minute: int = 10
+    rate_limit_max_buckets: int = 10000
+    # Trust X-Forwarded-For ONLY when peer is in trusted_proxy_ips (default False for direct local runs)
+    trust_proxy_headers: bool = False
+    trusted_proxy_ips: str = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
+    trusted_proxy_hops: int = 1
 
-    # Controlled demo access protection (H7)
+    # Controlled demo access protection (H7 / DEF-01 / DEF-02)
     # Modes:
     # - "open_local": unrestricted local development / single-user demo (default)
-    # - "demo_token": requires X-Stockwise-Token or Bearer token matching DEMO_ACCESS_TOKEN on mutating/admin routes
+    # - "demo_token": requires X-Stockwise-Token or Bearer token matching DEMO_ACCESS_TOKEN
+    #                 on all protected workspace reads and all mutating/expensive endpoints
     access_control_mode: str = "open_local"
     demo_access_token: str = ""
 
     @property
     def effective_port(self) -> int:
         return self.port if self.port is not None else self.app_port
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() == "production"
+
+    @property
+    def should_auto_create_tables(self) -> bool:
+        if self.auto_create_tables_on_startup is not None:
+            return bool(self.auto_create_tables_on_startup)
+        # In development/test, auto-create for zero-friction local dev; in production use Alembic
+        return not self.is_production
 
     @property
     def cors_origin_list(self) -> List[str]:
@@ -66,6 +88,11 @@ class Settings(BaseSettings):
             if cleaned and cleaned not in origins:
                 origins.append(cleaned)
         return origins
+
+    @property
+    def safe_cors_origins(self) -> List[str]:
+        """Return explicit non-wildcard origins for credentialed CORS responses."""
+        return [o for o in self.cors_origin_list if o != "*"]
 
     @property
     def effective_cors_origin_regex(self) -> Optional[str]:
@@ -87,18 +114,34 @@ class Settings(BaseSettings):
             or bool(self.demo_access_token and self.demo_access_token.strip())
         )
 
+    @staticmethod
+    def _is_localhost_origin(origin: str) -> bool:
+        try:
+            host = (urlsplit(origin).hostname or "").lower()
+            return host in LOCALHOST_HOSTS
+        except Exception:
+            return False
+
     def validate_production_config(self) -> List[str]:
         """Return actionable warnings when deployed in production with unsafe or incomplete settings."""
         warnings: List[str] = []
-        if self.app_env.strip().lower() != "production":
+        if not self.is_production:
             return warnings
         if not self.cors_origin_list:
             warnings.append("CORS_ORIGINS is empty in production; browser clients will be blocked.")
-        for origin in self.cors_origin_list:
-            if "your-vercel-app" in origin or "example.com" in origin:
-                warnings.append(f"Placeholder CORS origin '{origin}' detected in production.")
-            if origin == "*":
-                warnings.append("Wildcard '*' CORS origin should not be used with credentials in production.")
+        else:
+            for origin in self.cors_origin_list:
+                if "your-vercel-app" in origin or "example.com" in origin:
+                    warnings.append(f"Placeholder CORS origin '{origin}' detected in production.")
+                if origin == "*":
+                    warnings.append(
+                        "Wildcard '*' CORS origin is disallowed with credentialed requests and will be stripped."
+                    )
+            non_wildcard = self.safe_cors_origins
+            if non_wildcard and all(self._is_localhost_origin(o) for o in non_wildcard) and not self.effective_cors_origin_regex:
+                warnings.append(
+                    "CORS_ORIGINS contains only localhost origins in production; set CORS_ORIGINS to your deployed frontend origin."
+                )
         if not self.demo_token_enforced:
             warnings.append(
                 "Running in open_local mode in production without DEMO_ACCESS_TOKEN; "
@@ -106,6 +149,8 @@ class Settings(BaseSettings):
             )
         if self.access_control_mode.strip().lower() == "demo_token" and not self.demo_access_token.strip():
             warnings.append("ACCESS_CONTROL_MODE=demo_token is set but DEMO_ACCESS_TOKEN is empty.")
+        if self.trust_proxy_headers and self.trusted_proxy_hops < 1:
+            warnings.append("TRUSTED_PROXY_HOPS must be >= 1 when TRUST_PROXY_HEADERS=true.")
         return warnings
 
 

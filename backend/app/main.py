@@ -1,4 +1,4 @@
-"""FastAPI application entry point for STOCKWISE AI — Phase 1."""
+"""FastAPI application entry point for STOCKWISE AI."""
 
 from contextlib import asynccontextmanager
 import logging
@@ -36,13 +36,14 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize SQLite or PostgreSQL schema cleanly at startup with retry resilience."""
+    """Initialize or verify SQLite/PostgreSQL schema cleanly at startup with retry resilience."""
     logger.info(
-        "Starting %s (%s) in '%s' mode using %s database.",
+        "Starting %s (%s) in '%s' mode using %s database (access_control=%s).",
         settings.app_name,
         settings.app_version,
         settings.app_env,
         DATABASE_ENGINE,
+        settings.access_control_mode,
     )
     ok = init_db()
     if not ok:
@@ -60,24 +61,37 @@ app = FastAPI(
     version=settings.app_version,
     description=(
         "STOCKWISE AI — Verify the Market. Challenge the Signals. "
-        "Phase 2 backend for Indian equity research, multi-agent Bull/Bear/Risk/Judge debate, "
-        "four-week NIFTY 50 outperformance forecasting, passage-level evidence verification, "
-        "information firewall & prompt-injection defense, live Market Shock simulator, "
-        "educational paper portfolio risk management, research memory, reports, and daily briefings."
+        "Evidence-first Indian equity research, multi-agent Bull/Bear/Risk/Judge debate with Round 2 rebuttal, "
+        "walk-forward calibrated four-week NIFTY 50 outperformance forecasting, passage-level evidence verification, "
+        "information firewall & safe PDF ingestion, live Market Shock simulator, "
+        "educational paper portfolio analytics & stress testing, research memory, PDF/MD reports, and daily briefings."
     ),
     lifespan=lifespan,
 )
 
+# Never combine wildcard '*' origin with allow_credentials=True (Security / DEF-09)
 cors_kwargs = {
-    "allow_origins": settings.cors_origin_list,
+    "allow_origins": settings.safe_cors_origins,
     "allow_credentials": True,
-    "allow_methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    "allow_headers": ["*"],
+    "allow_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    "allow_headers": ["Authorization", "Content-Type", "X-Stockwise-Token", "Accept"],
+    "expose_headers": ["Content-Disposition", "Retry-After"],
 }
 if settings.effective_cors_origin_regex:
     cors_kwargs["allow_origin_regex"] = settings.effective_cors_origin_regex
 
 app.add_middleware(CORSMiddleware, **cors_kwargs)
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    """Attach standard browser defense-in-depth security headers to every API response."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    return response
 
 
 @app.exception_handler(SQLAlchemyError)
@@ -130,7 +144,8 @@ def read_root() -> Dict[str, str]:
     return {
         "name": "STOCKWISE AI",
         "tagline": "Verify the Market. Challenge the Signals.",
-        "phase": "Phase 2 (Multi-Agent Research, Forecasting, Firewall, Market Shock & Portfolio)",
+        "version": settings.app_version,
+        "scope": "NSE Evidence-First Research, Verification, Walk-Forward Forecasting & Paper Portfolio",
         "database_engine": DATABASE_ENGINE,
         "docs": "/docs",
         "health": "/api/health",

@@ -1,26 +1,31 @@
-"""Four-Week Outperformance Forecasting Engine & Prediction Accountability (Features 2 & 10).
+"""Four-Week Outperformance Forecasting Engine & Prediction Accountability (Features 2 & 10 / DEF-03).
 
 Evaluates the experimental probability of a selected NSE stock outperforming NIFTY 50 (^NSEI)
-over the next 4 weeks (28 calendar days) using transparent, deterministic historical features:
-- Relative 20-day and 60-day excess return vs NIFTY 50
-- Price position relative to 20-day and 50-day simple moving averages
-- 14-day RSI momentum/overextension balance
-- Relative annualized volatility & historical maximum drawdown pressure
-- Fundamental component tilt (when available)
-- Verified-evidence tilt (strictly excluding unverified or sample items)
+over the next 4 weeks (28 calendar days) using the EXACT same canonical 4-feature causal
+technical pipeline (`extract_calibrated_technical_features`) trained and validated in
+`backtest_engine.py`, eliminating train/serve feature skew:
+- Relative 20-day and 60-day excess return vs NIFTY 50 (37%)
+- Price position relative to 20-day and 50-day simple moving averages (27%)
+- 14-day RSI momentum/overextension balance (16%)
+- Relative annualized volatility & historical maximum drawdown adjustment (20%)
+
+Supplemental non-backtested context (company fundamentals & verified news/evidence) is computed
+and surfaced transparently in `supporting_factors`, `negative_factors`, and
+`feature_snapshot["supplemental_context"]` WITHOUT mutating the calibrated technical logit,
+guaranteeing exact train/serve alignment for Platt Scaling and PAVA Isotonic calibration.
 
 Honesty & calibration rules:
 - Zero random numbers. Zero fabricated accuracy scores.
-- Output is explicitly labeled 'Experimental Model Estimate (Uncalibrated)' (is_calibrated=False)
-  because probability calibration has not yet been validated on a multi-year walk-forward backtest.
-- Missing inputs shrink probability conservatively toward 0.50 rather than assuming extreme direction.
+- Calibration is applied ONLY when a persisted `CalibrationRun` earned `is_calibrated=True`
+  AND matches `CALIBRATION_FEATURE_SCHEMA_VERSION`. Otherwise preserves honest
+  `Experimental Model Estimate (Uncalibrated)` (`is_calibrated=False`).
 - Prediction accountability evaluates stored forecasts ONLY after their 28-day horizon has elapsed
-  and reports aggregate accuracy / Brier score ONLY when at least 3 evaluated forecasts exist.
+  using exact historical due-date closing prices (never substituting live quotes), and reports
+  aggregate accuracy / Brier score ONLY when at least 3 evaluated forecasts exist.
 """
 
 from datetime import datetime, timedelta, timezone
 import json
-import math
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
@@ -28,9 +33,14 @@ from sqlalchemy.orm import Session
 
 from app.models.forecast import ForecastEvaluation, ForecastRecord
 from app.services.backtest_engine import (
+    CALIBRATED_TECHNICAL_FEATURE_ORDER,
+    CALIBRATED_TECHNICAL_WEIGHTS,
+    CALIBRATION_FEATURE_SCHEMA_VERSION,
     apply_isotonic_pava,
     apply_platt_scaling,
+    extract_calibrated_technical_features,
     get_latest_calibration_run,
+    is_calibration_compatible,
 )
 from app.services.market_data import (
     get_historical_close_for_date,
@@ -39,12 +49,6 @@ from app.services.market_data import (
     get_stock_quote,
 )
 from app.services.research_engine import _score_fundamental_component, _score_news_component
-from app.services.risk_engine import (
-    compute_annualized_volatility,
-    compute_max_drawdown,
-    compute_period_return,
-    compute_rsi,
-)
 from app.utils.constants import BENCHMARK_INDEX, EDUCATIONAL_DISCLAIMER, SUPPORTED_STOCKS
 
 HORIZON_DAYS = 28
@@ -63,14 +67,35 @@ def _utc_iso(dt: Optional[datetime]) -> Optional[str]:
     return dt.astimezone(timezone.utc).isoformat()
 
 
-def _clamp(val: float, lo: float, hi: float) -> float:
-    return max(lo, min(hi, float(val)))
+def _extract_aligned_close_series(
+    stock_history: Dict[str, Any],
+    bench_history: Dict[str, Any],
+) -> tuple[pd.Series, pd.Series]:
+    """Extract date-aligned stock and benchmark close series, matching backtest_engine.py."""
+    s_pts = [p for p in (stock_history.get("points") or []) if p.get("close") is not None]
+    b_pts = [p for p in (bench_history.get("points") or []) if p.get("close") is not None]
 
+    if s_pts and b_pts and all(p.get("date") for p in s_pts) and all(p.get("date") for p in b_pts):
+        s_series = pd.Series(
+            [float(p["close"]) for p in s_pts],
+            index=[str(p["date"])[:10] for p in s_pts],
+            dtype="float64",
+        )
+        b_series = pd.Series(
+            [float(p["close"]) for p in b_pts],
+            index=[str(p["date"])[:10] for p in b_pts],
+            dtype="float64",
+        )
+        s_series = s_series[~s_series.index.duplicated(keep="last")].sort_index()
+        b_series = b_series[~b_series.index.duplicated(keep="last")].sort_index()
+        aligned = pd.concat({"stock": s_series, "bench": b_series}, axis=1).dropna().sort_index()
+        if not aligned.empty:
+            return aligned["stock"], aligned["bench"]
 
-def _extract_close_series(history_payload: Dict[str, Any]) -> pd.Series:
-    points = history_payload.get("points") or []
-    closes = [p["close"] for p in points if p.get("close") is not None]
-    return pd.Series(closes, dtype="float64")
+    return (
+        pd.Series([float(p["close"]) for p in s_pts], dtype="float64"),
+        pd.Series([float(p["close"]) for p in b_pts], dtype="float64"),
+    )
 
 
 def generate_four_week_forecast(
@@ -92,36 +117,26 @@ def generate_four_week_forecast(
     bench_hist = get_stock_history(bench_symbol, range_key="6M", db=db, force_refresh=force_refresh)
     fundamentals = get_stock_fundamentals(symbol, db=db, force_refresh=force_refresh)
 
-    stock_closes = _extract_close_series(stock_hist)
-    bench_closes = _extract_close_series(bench_hist)
+    stock_closes, bench_closes = _extract_aligned_close_series(stock_hist, bench_hist)
 
     supporting_factors: List[str] = []
     negative_factors: List[str] = []
     risk_warnings: List[str] = []
     data_limitations: List[str] = []
-    feature_scores: Dict[str, Optional[float]] = {}
-    raw_features: Dict[str, Any] = {}
 
-    # 1. Relative Momentum vs NIFTY 50 (20D & 60D excess returns)
-    s_ret_20 = compute_period_return(stock_closes, 20)
-    b_ret_20 = compute_period_return(bench_closes, 20)
-    s_ret_60 = compute_period_return(stock_closes, 60)
-    b_ret_60 = compute_period_return(bench_closes, 60)
+    # Step 1: Canonical 4-feature causal technical extraction (exact train/serve parity with backtest_engine.py)
+    tech_bundle = extract_calibrated_technical_features(stock_closes, bench_closes)
+    tech_scores: Dict[str, Optional[float]] = dict(tech_bundle["feature_scores"])
+    raw_features: Dict[str, Any] = dict(tech_bundle["raw_details"])
+    raw_logit: Optional[float] = tech_bundle["raw_logit"]
+    raw_prob: Optional[float] = tech_bundle["uncalibrated_prob"]
+    tech_coverage: float = float(tech_bundle["coverage_ratio"])
 
-    raw_features["stock_return_20d_pct"] = s_ret_20
-    raw_features["benchmark_return_20d_pct"] = b_ret_20
-    raw_features["stock_return_60d_pct"] = s_ret_60
-    raw_features["benchmark_return_60d_pct"] = b_ret_60
-
-    excess_20 = round(s_ret_20 - b_ret_20, 2) if (s_ret_20 is not None and b_ret_20 is not None) else None
-    excess_60 = round(s_ret_60 - b_ret_60, 2) if (s_ret_60 is not None and b_ret_60 is not None) else None
-    raw_features["excess_return_20d_pct"] = excess_20
-    raw_features["excess_return_60d_pct"] = excess_60
-
+    # Human-readable factor explanations derived directly from canonical raw_features
+    excess_20 = raw_features.get("excess_return_20d_pct")
+    excess_60 = raw_features.get("excess_return_60d_pct")
     if excess_20 is not None:
         blend_excess = (0.65 * excess_20 + 0.35 * excess_60) if excess_60 is not None else excess_20
-        rel_score = round(math.tanh(blend_excess / 6.0), 3)
-        feature_scores["relative_momentum"] = rel_score
         if blend_excess >= 1.0:
             supporting_factors.append(
                 f"Positive relative strength vs NIFTY 50: 20D excess return {excess_20:+.2f}%"
@@ -133,42 +148,20 @@ def generate_four_week_forecast(
                 + (f" (60D: {excess_60:+.2f}%)." if excess_60 is not None else ".")
             )
     else:
-        feature_scores["relative_momentum"] = None
         data_limitations.append("Insufficient paired stock & NIFTY 50 price history to compute 20D excess return.")
 
-    # 2. Moving Average Structure (Price vs 20D & 50D SMA)
-    if len(stock_closes) >= 20:
-        latest_c = float(stock_closes.iloc[-1])
-        sma20 = float(stock_closes.tail(20).mean())
-        dist20 = round(((latest_c - sma20) / sma20) * 100.0, 2) if sma20 > 0 else 0.0
-        raw_features["distance_vs_sma20_pct"] = dist20
-        if len(stock_closes) >= 50:
-            sma50 = float(stock_closes.tail(50).mean())
-            dist50 = round(((latest_c - sma50) / sma50) * 100.0, 2) if sma50 > 0 else 0.0
-            raw_features["distance_vs_sma50_pct"] = dist50
-            ma_score = round(math.tanh((0.5 * dist20 + 0.5 * dist50) / 5.0), 3)
-        else:
-            raw_features["distance_vs_sma50_pct"] = None
-            ma_score = round(math.tanh(dist20 / 5.0), 3)
-        feature_scores["moving_average_trend"] = ma_score
+    dist20 = raw_features.get("distance_vs_sma20_pct")
+    ma_score = tech_scores.get("moving_average_trend")
+    if dist20 is not None and ma_score is not None:
         if ma_score >= 0.15:
             supporting_factors.append(f"Price trades {dist20:+.2f}% above its 20-day moving average.")
         elif ma_score <= -0.15:
             negative_factors.append(f"Price trades {dist20:+.2f}% below its 20-day moving average.")
     else:
-        feature_scores["moving_average_trend"] = None
         data_limitations.append("Fewer than 20 daily bars available for moving-average trend evaluation.")
 
-    # 3. 14-Day RSI Mean-Reversion / Momentum Balance
-    rsi_14 = compute_rsi(stock_closes, 14)
-    raw_features["rsi_14"] = rsi_14
+    rsi_14 = raw_features.get("rsi_14")
     if rsi_14 is not None:
-        if rsi_14 <= 68.0:
-            rsi_score = round(_clamp((rsi_14 - 50.0) / 25.0, -1.0, 0.8), 3)
-        else:
-            # Penalize overbought stretch over a 4-week horizon
-            rsi_score = round(_clamp(0.6 - ((rsi_14 - 68.0) / 14.0), -0.8, 0.6), 3)
-        feature_scores["rsi_balance"] = rsi_score
         if 52.0 <= rsi_14 <= 68.0:
             supporting_factors.append(f"Constructive 14-day RSI ({rsi_14:.1f}) without extreme overbought stretch.")
         elif rsi_14 > 70.0:
@@ -176,23 +169,12 @@ def generate_four_week_forecast(
             risk_warnings.append("Short-term overbought technical stretch (RSI > 70).")
         elif rsi_14 < 38.0:
             negative_factors.append(f"Weak downward momentum reflected in 14-day RSI ({rsi_14:.1f}).")
-    else:
-        feature_scores["rsi_balance"] = None
 
-    # 4. Volatility & Drawdown Risk Adjustment
-    stock_vol = compute_annualized_volatility(stock_closes)
-    bench_vol = compute_annualized_volatility(bench_closes)
-    stock_dd = compute_max_drawdown(stock_closes)
-    raw_features["stock_volatility_pct"] = stock_vol
-    raw_features["benchmark_volatility_pct"] = bench_vol
-    raw_features["max_drawdown_pct"] = stock_dd
-
+    stock_vol = raw_features.get("stock_volatility_pct")
+    bench_vol = raw_features.get("benchmark_volatility_pct")
+    stock_dd = raw_features.get("max_drawdown_pct")
     if stock_vol is not None:
         ref_vol = bench_vol if bench_vol is not None else 16.0
-        vol_spread = stock_vol - ref_vol
-        dd_penalty = (abs(stock_dd) - 12.0) / 20.0 if (stock_dd is not None and abs(stock_dd) > 12.0) else 0.0
-        risk_adj = round(_clamp((-vol_spread / 18.0) - max(0.0, dd_penalty * 0.5), -1.0, 0.6), 3)
-        feature_scores["volatility_drawdown_adj"] = risk_adj
         if stock_vol > 28.0:
             risk_warnings.append(f"Elevated annualized volatility ({stock_vol:.2f}%) widens four-week outcome dispersion.")
             negative_factors.append(f"Higher volatility ({stock_vol:.2f}%) relative to benchmark ({ref_vol:.2f}%).")
@@ -200,86 +182,78 @@ def generate_four_week_forecast(
             supporting_factors.append(f"Contained volatility ({stock_vol:.2f}%) vs benchmark ({ref_vol:.2f}%).")
         if stock_dd is not None and abs(stock_dd) >= 15.0:
             risk_warnings.append(f"Observed 6M maximum drawdown of {stock_dd:.2f}% highlights historical downside risk.")
-    else:
-        feature_scores["volatility_drawdown_adj"] = None
 
-    # 5. Fundamental Quality Tilt
+    # Step 2: Supplemental contextual research signals (reported transparently without skewing calibrated technical logits)
+    supplemental_context: Dict[str, Optional[float]] = {
+        "fundamentals": None,
+        "verified_evidence": None,
+    }
     fund_comp = _score_fundamental_component(symbol, fundamentals)
     raw_features["fundamental_component"] = fund_comp["score"]
     if fund_comp["available"] and fund_comp["score"] is not None:
-        feature_scores["fundamentals"] = fund_comp["score"]
+        supplemental_context["fundamentals"] = fund_comp["score"]
         if fund_comp["score"] >= 0.15:
-            supporting_factors.append(f"Supportive fundamental profile (F = {fund_comp['score']:+.2f}).")
+            supporting_factors.append(f"Supplemental fundamental context is supportive (F = {fund_comp['score']:+.2f}).")
         elif fund_comp["score"] <= -0.15:
-            negative_factors.append(f"Fundamental valuation/profitability drag (F = {fund_comp['score']:+.2f}).")
+            negative_factors.append(f"Supplemental fundamental context shows valuation/profitability drag (F = {fund_comp['score']:+.2f}).")
     else:
-        feature_scores["fundamentals"] = None
         data_limitations.append("Company fundamental metrics were unavailable from Yahoo Finance.")
 
-    # 6. Verified News / Evidence Tilt (strictly excluding unverified or sample items)
     news_comp = _score_news_component(db, symbol, include_live_news=True)
     raw_features["verified_news_component"] = news_comp["score"]
     if news_comp["available"] and news_comp["score"] is not None:
-        feature_scores["verified_evidence"] = news_comp["score"]
+        supplemental_context["verified_evidence"] = news_comp["score"]
         if news_comp["score"] > 0.1:
-            supporting_factors.append(f"Verified news/evidence sentiment leans constructive ({news_comp['score']:+.2f}).")
+            supporting_factors.append(f"Supplemental verified news/evidence context leans constructive ({news_comp['score']:+.2f}).")
         elif news_comp["score"] < -0.1:
-            negative_factors.append(f"Verified news/evidence sentiment leans negative ({news_comp['score']:+.2f}).")
+            negative_factors.append(f"Supplemental verified news/evidence context leans negative ({news_comp['score']:+.2f}).")
     else:
-        feature_scores["verified_evidence"] = None
         data_limitations.append("No verified live news or evidence items available; excluded rather than set to zero.")
 
-    # Aggregate transparent weighted log-odds across AVAILABLE features only
-    weights = {
-        "relative_momentum": 0.28,
-        "moving_average_trend": 0.20,
-        "rsi_balance": 0.12,
-        "volatility_drawdown_adj": 0.15,
-        "fundamentals": 0.15,
-        "verified_evidence": 0.10,
-    }
-    available_keys = [k for k, v in feature_scores.items() if v is not None]
-    coverage_ratio = sum(weights[k] for k in available_keys)
-
+    # Step 3: Probability computation & schema-verified calibration (ZERO train/serve skew)
     is_calibrated = False
     estimate_label = "Experimental Model Estimate (Uncalibrated)"
     calibration_note_used = (
-        "Probability estimate is an experimental uncalibrated model output (run Walk-Forward Backtest to validate calibration)."
+        "Probability estimate is an experimental uncalibrated model output "
+        "(run Walk-Forward Backtest to validate calibration)."
     )
+    calibration_run_id_used: Optional[int] = None
 
-    if coverage_ratio < 0.30:
+    if raw_logit is None or raw_prob is None:
         outperform_prob: Optional[float] = None
         directional_outlook = "INSUFFICIENT_DATA"
         confidence_level = "Low"
         risk_warnings.append("Insufficient historical market data to compute a meaningful four-week estimate.")
     else:
-        weighted_signal = sum((weights[k] / coverage_ratio) * float(feature_scores[k]) for k in available_keys)
-        # Shrink conservatively toward neutral (0.0) when feature coverage is incomplete
-        damped_z = weighted_signal * coverage_ratio * 1.45
-        raw_prob = round(_clamp(1.0 / (1.0 + math.exp(-damped_z)), 0.15, 0.85), 4)
         outperform_prob = raw_prob
 
-        # Apply validated walk-forward calibration ONLY if a persisted CalibrationRun earned is_calibrated=True
         latest_cal = get_latest_calibration_run(db)
-        if latest_cal and latest_cal.is_calibrated:
+        compat_ok, compat_reason = is_calibration_compatible(latest_cal)
+        if latest_cal and compat_ok:
             if latest_cal.calibration_method == "ISOTONIC_PAVA":
                 iso_bins = json.loads(latest_cal.isotonic_bins_json or "[]")
                 if iso_bins:
                     outperform_prob = apply_isotonic_pava(raw_prob, iso_bins)
                     is_calibrated = True
+                    calibration_run_id_used = latest_cal.id
                     estimate_label = "Walk-Forward Calibrated Estimate (Isotonic PAVA)"
                     calibration_note_used = (
                         f"Calibrated via Isotonic PAVA from walk-forward backtest #{latest_cal.id} "
+                        f"[{CALIBRATION_FEATURE_SCHEMA_VERSION}] "
                         f"(OOS Brier {latest_cal.calibrated_brier:.4f} vs uncalibrated {latest_cal.uncalibrated_brier:.4f})."
                     )
             elif latest_cal.platt_a is not None and latest_cal.platt_b is not None:
-                outperform_prob = apply_platt_scaling(damped_z, latest_cal.platt_a, latest_cal.platt_b)
+                outperform_prob = apply_platt_scaling(raw_logit, latest_cal.platt_a, latest_cal.platt_b)
                 is_calibrated = True
+                calibration_run_id_used = latest_cal.id
                 estimate_label = "Walk-Forward Calibrated Estimate (Platt Scaling)"
                 calibration_note_used = (
                     f"Calibrated via Platt Scaling from walk-forward backtest #{latest_cal.id} "
+                    f"[{CALIBRATION_FEATURE_SCHEMA_VERSION}] "
                     f"(OOS Brier {latest_cal.calibrated_brier:.4f} vs uncalibrated {latest_cal.uncalibrated_brier:.4f})."
                 )
+        elif latest_cal and latest_cal.is_calibrated and not compat_ok:
+            calibration_note_used = compat_reason
 
         if outperform_prob >= 0.56:
             directional_outlook = "OUTPERFORM"
@@ -288,9 +262,9 @@ def generate_four_week_forecast(
         else:
             directional_outlook = "NEUTRAL"
 
-        if coverage_ratio >= 0.80 and abs(outperform_prob - 0.50) >= 0.12:
+        if tech_coverage >= 0.80 and abs(outperform_prob - 0.50) >= 0.12:
             confidence_level = "Moderate"
-        elif coverage_ratio >= 0.55:
+        elif tech_coverage >= 0.55:
             confidence_level = "Low-Moderate"
         else:
             confidence_level = "Low"
@@ -305,16 +279,30 @@ def generate_four_week_forecast(
     baseline_bench_price = bench_quote.get("current_price") or (float(bench_closes.iloc[-1]) if len(bench_closes) else None)
 
     methodology = (
-        "Transparent deterministic log-odds model combining relative 20D/60D return vs NIFTY 50 (28%), "
-        "20D/50D moving-average structure (20%), 14D RSI balance (12%), volatility/drawdown adjustment (15%), "
-        "available fundamentals (15%), and strictly verified evidence (10%). Missing inputs shrink the estimate "
-        "toward 50% and probabilities are clamped to [15%, 85%]. Uncalibrated experimental model estimate."
+        f"Unified train/serve deterministic log-odds model [{CALIBRATION_FEATURE_SCHEMA_VERSION}] using the exact "
+        "4 causal technical features validated in walk-forward backtesting: relative 20D/60D return vs NIFTY 50 (37%), "
+        "20D/50D moving-average structure (27%), 14D RSI balance (16%), and volatility/drawdown adjustment (20%). "
+        "Missing inputs shrink conservatively toward 50% and probabilities are clamped to [15%, 85%]. "
+        "Fundamentals and verified news are surfaced as supplemental qualitative context rather than injected into "
+        "the calibrated technical logit. "
+        + (
+            f"Active output uses validated walk-forward calibration (#{calibration_run_id_used})."
+            if is_calibrated
+            else "Active output is an honest Uncalibrated experimental model estimate."
+        )
     )
 
     feature_snapshot = {
-        "feature_scores": feature_scores,
+        "feature_schema_version": CALIBRATION_FEATURE_SCHEMA_VERSION,
+        "feature_order": list(CALIBRATED_TECHNICAL_FEATURE_ORDER),
+        "feature_weights": dict(CALIBRATED_TECHNICAL_WEIGHTS),
+        "feature_scores": tech_scores,
+        "supplemental_context": supplemental_context,
+        "technical_raw_logit": raw_logit,
+        "technical_uncalibrated_prob": raw_prob,
+        "calibration_run_id": calibration_run_id_used,
         "raw_features": raw_features,
-        "coverage_ratio": round(coverage_ratio, 3),
+        "coverage_ratio": round(tech_coverage, 3),
         "stock_data_status": stock_hist.get("data_status"),
         "benchmark_data_status": bench_hist.get("data_status"),
     }

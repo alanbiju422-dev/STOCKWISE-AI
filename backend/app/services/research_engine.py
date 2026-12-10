@@ -274,11 +274,14 @@ def _score_news_component(
     symbol: str,
     include_live_news: bool = True,
     prefetched_news_items: Optional[List[Dict[str, Any]]] = None,
+    include_workspace_evidence: bool = True,
 ) -> Dict[str, Any]:
     """Compute News Component (N) strictly from verified claims, accepted firewall events,
     verified passage sessions, or live verified-source news.
 
-    Never uses sample news, quarantined items, or unverified claims. Marks N UNAVAILABLE if no qualifying items exist.
+    When include_workspace_evidence=False (unauthenticated public request in demo_token mode),
+    private workspace records (EvidenceClaim, FirewallDecision, VerificationSession) are strictly
+    excluded to prevent cross-tenant/private workspace data exposure.
     """
     verified_texts: List[Dict[str, str]] = []
     seen_texts = set()
@@ -290,51 +293,52 @@ def _score_news_component(
         seen_texts.add(norm)
         verified_texts.append({"label": label, "source": source, "text": text})
 
-    # 1. Include user/analyst claims in DB that actually achieved VERIFIED status for this stock
-    verified_claims = get_verified_claims_for_symbol(db, symbol)
-    for claim in verified_claims:
-        _add_entry(
-            label=f"Verified Claim #{claim.id}",
-            source=claim.source_domain or "Verified source",
-            text=claim.claim_text,
-        )
+    if include_workspace_evidence:
+        # 1. Include user/analyst claims in DB that actually achieved VERIFIED status for this stock
+        verified_claims = get_verified_claims_for_symbol(db, symbol)
+        for claim in verified_claims:
+            _add_entry(
+                label=f"Verified Claim #{claim.id}",
+                source=claim.source_domain or "Verified source",
+                text=claim.claim_text,
+            )
 
-    # 2. Include ACCEPTED Information Firewall items (including verified REAL_SHOCK developments)
-    accepted_firewall = (
-        db.query(FirewallDecision)
-        .filter(
-            FirewallDecision.related_symbol == symbol,
-            FirewallDecision.allowed_into_research.is_(True),
+        # 2. Include ACCEPTED Information Firewall items (including verified REAL_SHOCK developments)
+        accepted_firewall = (
+            db.query(FirewallDecision)
+            .filter(
+                FirewallDecision.related_symbol == symbol,
+                FirewallDecision.allowed_into_research.is_(True),
+            )
+            .order_by(FirewallDecision.created_at.desc(), FirewallDecision.id.desc())
+            .limit(5)
+            .all()
         )
-        .order_by(FirewallDecision.created_at.desc(), FirewallDecision.id.desc())
-        .limit(5)
-        .all()
-    )
-    for fw in accepted_firewall:
-        fw_text = f"{fw.submitted_title or ''} {fw.raw_content}".strip()
-        _add_entry(
-            label=f"Firewall Accepted #{fw.id} ({fw.source_channel})",
-            source=fw.source_domain or "Primary verified source",
-            text=fw_text,
-        )
+        for fw in accepted_firewall:
+            fw_text = f"{fw.submitted_title or ''} {fw.raw_content}".strip()
+            _add_entry(
+                label=f"Firewall Accepted #{fw.id} ({fw.source_channel})",
+                source=fw.source_domain or "Primary verified source",
+                text=fw_text,
+            )
 
-    # 3. Include VERIFIED passage-level VerificationSessions for this stock
-    verified_sessions = (
-        db.query(VerificationSession)
-        .filter(
-            VerificationSession.related_symbol == symbol,
-            VerificationSession.overall_status == "VERIFIED",
+        # 3. Include VERIFIED passage-level VerificationSessions for this stock
+        verified_sessions = (
+            db.query(VerificationSession)
+            .filter(
+                VerificationSession.related_symbol == symbol,
+                VerificationSession.overall_status == "VERIFIED",
+            )
+            .order_by(VerificationSession.created_at.desc(), VerificationSession.id.desc())
+            .limit(5)
+            .all()
         )
-        .order_by(VerificationSession.created_at.desc(), VerificationSession.id.desc())
-        .limit(5)
-        .all()
-    )
-    for vs in verified_sessions:
-        _add_entry(
-            label=f"Verified Passage Session #{vs.id}",
-            source=vs.publisher or "Verified source",
-            text=vs.submitted_text,
-        )
+        for vs in verified_sessions:
+            _add_entry(
+                label=f"Verified Passage Session #{vs.id}",
+                source=vs.publisher or "Verified source",
+                text=vs.submitted_text,
+            )
 
     # 4. Include live (non-sample!) news headlines strictly from VERIFIED SOURCE publishers
     if prefetched_news_items is not None:
@@ -364,6 +368,16 @@ def _score_news_component(
             pass
 
     if not verified_texts:
+        unavailable_expl = (
+            "News component (N) is UNAVAILABLE because no live verified-source news headlines are currently "
+            "available for this stock (workspace claims/firewall records are excluded on unauthenticated requests)."
+            if not include_workspace_evidence
+            else (
+                "News component (N) is UNAVAILABLE because no verified claims or live verified-source "
+                "news articles are currently available for this stock. Sample or unverified items are excluded, "
+                "and N is NOT silently replaced with zero."
+            )
+        )
         return {
             "component": "News (N)",
             "available": False,
@@ -373,11 +387,7 @@ def _score_news_component(
             "weighted_contribution": None,
             "metrics": [],
             "verified_item_count": 0,
-            "explanation": (
-                "News component (N) is UNAVAILABLE because no verified claims or live verified-source "
-                "news articles are currently available for this stock. Sample or unverified items are excluded, "
-                "and N is NOT silently replaced with zero."
-            ),
+            "explanation": unavailable_expl,
         }
 
     polarities: List[float] = []
@@ -506,6 +516,8 @@ def run_stock_research(
     include_live_news: bool = True,
     persist_history: bool = True,
     prefetched_news_items: Optional[List[Dict[str, Any]]] = None,
+    include_workspace_evidence: bool = True,
+    include_ai_summary: bool = True,
 ) -> Dict[str, Any]:
     """Execute complete deterministic stock research report and persist history in database."""
     if symbol not in SUPPORTED_STOCKS:
@@ -523,6 +535,7 @@ def run_stock_research(
         symbol,
         include_live_news=include_live_news,
         prefetched_news_items=prefetched_news_items,
+        include_workspace_evidence=include_workspace_evidence,
     )
     comp_m = _score_market_component(history, risk)
 
@@ -593,19 +606,32 @@ def run_stock_research(
         db.add(history_record)
         db.commit()
 
-    ai_summary = generate_optional_ai_explanation(
-        {
-            "symbol": symbol,
-            "company_name": meta["company_name"],
-            "overall_score": overall_score,
-            "signal_label": signal_label,
-            "fundamental_score": comp_f["score"],
-            "news_score": comp_n["score"],
-            "market_score": comp_m["score"],
-            "risk_level": risk.get("risk_level"),
-            "data_availability_summary": weight_handling_explanation,
+    if include_ai_summary:
+        ai_summary = generate_optional_ai_explanation(
+            {
+                "symbol": symbol,
+                "company_name": meta["company_name"],
+                "overall_score": overall_score,
+                "signal_label": signal_label,
+                "fundamental_score": comp_f["score"],
+                "news_score": comp_n["score"],
+                "market_score": comp_m["score"],
+                "risk_level": risk.get("risk_level"),
+                "data_availability_summary": weight_handling_explanation,
+            }
+        )
+    else:
+        ai_summary = {
+            "enabled": False,
+            "status": "AUTH_REQUIRED",
+            "provider": "Google Gemini (Optional)",
+            "model": None,
+            "summary": None,
+            "note": (
+                "Optional AI summary is withheld for unauthenticated public research requests in "
+                "controlled demo mode; deterministic scores remain fully available."
+            ),
         }
-    )
 
     return {
         "symbol": symbol,

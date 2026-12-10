@@ -1,4 +1,4 @@
-"""REST endpoints for supported Indian equities, quotes, historical series, and risk metrics."""
+"""REST endpoints for supported Indian equities, quotes, historical series, and risk metrics (public market feeds)."""
 
 from typing import List
 
@@ -20,6 +20,7 @@ from app.services.market_data import (
 )
 from app.services.risk_engine import calculate_risk_analysis
 from app.utils.constants import BENCHMARK_INDEX, CHART_RANGE_CONFIG, SUPPORTED_STOCKS
+from app.utils.rate_limit import rate_limit_default
 from app.utils.security import validate_stock_symbol
 
 router = APIRouter(prefix="/stocks", tags=["Market Data & Risk"])
@@ -34,7 +35,7 @@ def _ensure_supported_symbol(symbol: str, allow_benchmark: bool = False) -> str:
     raise HTTPException(
         status_code=404,
         detail=(
-            f"Stock symbol '{symbol}' is not supported in Phase 1. "
+            f"Stock symbol '{symbol}' is not currently supported. "
             f"Supported stocks: {', '.join(SUPPORTED_STOCKS.keys())}."
         ),
     )
@@ -42,7 +43,7 @@ def _ensure_supported_symbol(symbol: str, allow_benchmark: bool = False) -> str:
 
 @router.get("", response_model=List[SupportedStockInfo])
 def list_supported_stocks() -> List[SupportedStockInfo]:
-    """Return metadata for the three NSE equities supported in Phase 1."""
+    """Return metadata for the currently supported NSE equities (public)."""
     return [
         SupportedStockInfo(
             symbol=str(meta["symbol"]),
@@ -57,29 +58,41 @@ def list_supported_stocks() -> List[SupportedStockInfo]:
     ]
 
 
-@router.get("/overview", response_model=MarketOverviewResponse)
+@router.get(
+    "/overview",
+    response_model=MarketOverviewResponse,
+    dependencies=[Depends(rate_limit_default)],
+)
 def get_market_overview(
     refresh: bool = Query(default=False, description="Force fresh retrieval from Yahoo Finance."),
     db: Session = Depends(get_db),
 ) -> MarketOverviewResponse:
-    """Return NIFTY 50 benchmark snapshot alongside all Phase 1 supported Indian stocks."""
+    """Return NIFTY 50 benchmark snapshot alongside all supported Indian stocks (public)."""
     payload = get_all_supported_quotes(db=db, force_refresh=refresh)
     return MarketOverviewResponse(**payload)
 
 
-@router.get("/{symbol}", response_model=StockQuoteResponse)
+@router.get(
+    "/{symbol}",
+    response_model=StockQuoteResponse,
+    dependencies=[Depends(rate_limit_default)],
+)
 def get_single_stock_quote(
     symbol: str,
     refresh: bool = Query(default=False, description="Force fresh retrieval from Yahoo Finance."),
     db: Session = Depends(get_db),
 ) -> StockQuoteResponse:
-    """Return latest available price, change, and freshness status for a supported stock or ^NSEI."""
+    """Return latest available price, change, and freshness status for a supported stock or ^NSEI (public)."""
     normalized = _ensure_supported_symbol(symbol, allow_benchmark=True)
     payload = get_stock_quote(normalized, db=db, force_refresh=refresh)
     return StockQuoteResponse(**payload)
 
 
-@router.get("/{symbol}/history", response_model=StockHistoryResponse)
+@router.get(
+    "/{symbol}/history",
+    response_model=StockHistoryResponse,
+    dependencies=[Depends(rate_limit_default)],
+)
 def get_historical_prices(
     symbol: str,
     range: str = Query(
@@ -89,7 +102,7 @@ def get_historical_prices(
     refresh: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> StockHistoryResponse:
-    """Return historical OHLCV data points and optional 20-day SMA for charting."""
+    """Return historical OHLCV data points and optional 20-day SMA for charting (public)."""
     normalized = _ensure_supported_symbol(symbol, allow_benchmark=True)
     normalized_range = range.strip().upper()
     if normalized_range not in CHART_RANGE_CONFIG:
@@ -101,14 +114,18 @@ def get_historical_prices(
     return StockHistoryResponse(**payload)
 
 
-@router.get("/{symbol}/risk", response_model=RiskAnalysisResponse)
+@router.get(
+    "/{symbol}/risk",
+    response_model=RiskAnalysisResponse,
+    dependencies=[Depends(rate_limit_default)],
+)
 def get_stock_risk_analysis(
     symbol: str,
     range: str = Query(default="6M", description="Historical lookback window (3M, 6M, or 1Y recommended)."),
     refresh: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> RiskAnalysisResponse:
-    """Return deterministic historical risk indicators and Low/Moderate/High classification."""
+    """Return deterministic historical risk indicators and Low/Moderate/High classification (public)."""
     normalized = _ensure_supported_symbol(symbol, allow_benchmark=False)
     normalized_range = range.strip().upper()
     if normalized_range not in CHART_RANGE_CONFIG:

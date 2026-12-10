@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Clock,
   ExternalLink,
   Loader2,
   Newspaper,
+  Play,
   ShieldAlert,
   ShieldCheck,
   Sunrise,
@@ -25,6 +27,10 @@ import { EmptyPanel, ErrorPanel, LoadingPanel } from '../components/StateFeedbac
 export function DailyBriefingPage() {
   const [briefing, setBriefing] = useState(null);
   const [history, setHistory] = useState([]);
+  const [jobRuns, setJobRuns] = useState([]);
+  const [runningJob, setRunningJob] = useState(null);
+  const [forceJobOverride, setForceJobOverride] = useState(false);
+  const [jobNotice, setJobNotice] = useState(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState(null);
@@ -33,9 +39,14 @@ export function DailyBriefingPage() {
     setLoading(true);
     setError(null);
     try {
-      const [latest, hist] = await Promise.all([api.getLatestBriefing(), api.getBriefingHistory(10)]);
+      const [latest, hist, jobs] = await Promise.all([
+        api.getLatestBriefing(),
+        api.getBriefingHistory(10),
+        api.getTrackedJobHistory(15).catch(() => []),
+      ]);
       setBriefing(latest);
       setHistory(Array.isArray(hist) ? hist : []);
+      setJobRuns(Array.isArray(jobs) ? jobs : []);
     } catch (err) {
       setError(err);
     } finally {
@@ -59,6 +70,30 @@ export function DailyBriefingPage() {
       setError(err);
     } finally {
       setGenerating(false);
+    }
+  };
+
+  const handleRunTrackedJob = async (jobName) => {
+    setRunningJob(jobName);
+    setError(null);
+    setJobNotice(null);
+    try {
+      const res = await api.runTrackedJob(jobName, forceJobOverride);
+      setJobNotice(`${res.job_name} [${res.status}]: ${res.summary}`);
+      const [jobs, latest, hist] = await Promise.all([
+        api.getTrackedJobHistory(15).catch(() => []),
+        jobName === 'daily_briefing' ? api.getLatestBriefing().catch(() => briefing) : Promise.resolve(briefing),
+        jobName === 'daily_briefing' ? api.getBriefingHistory(10).catch(() => history) : Promise.resolve(history),
+      ]);
+      setJobRuns(Array.isArray(jobs) ? jobs : []);
+      if (jobName === 'daily_briefing') {
+        setBriefing(latest);
+        setHistory(Array.isArray(hist) ? hist : []);
+      }
+    } catch (err) {
+      setError(err);
+    } finally {
+      setRunningJob(null);
     }
   };
 
@@ -313,6 +348,110 @@ export function DailyBriefingPage() {
           </div>
         </div>
       )}
+
+      {/* Tracked Automation Jobs & Audit Log (DEF-06) */}
+      <section className="panel">
+        <div className="panel-header flex-wrap gap-3">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-accent-600 dark:text-emerald-400" />
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Tracked Automation Jobs &amp; Audit Log ({jobRuns.length})
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Idempotent once-per-UTC-day jobs with bounded retry for manual execution or external cron triggers
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={forceJobOverride}
+                onChange={(e) => setForceJobOverride(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              Force override same-day guard
+            </label>
+            <button
+              type="button"
+              disabled={runningJob !== null}
+              onClick={() => handleRunTrackedJob('daily_briefing')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            >
+              {runningJob === 'daily_briefing' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              Run Daily Briefing Job
+            </button>
+            <button
+              type="button"
+              disabled={runningJob !== null}
+              onClick={() => handleRunTrackedJob('evaluate_due_forecasts')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            >
+              {runningJob === 'evaluate_due_forecasts' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
+              Run Forecast Evaluation Job
+            </button>
+          </div>
+        </div>
+        <div className="space-y-3 p-5 text-xs">
+          {jobNotice && (
+            <div
+              role="status"
+              className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200"
+            >
+              {jobNotice}
+            </div>
+          )}
+          {jobRuns.length === 0 ? (
+            <p className="text-slate-500">
+              No tracked job executions recorded yet. Trigger a job above or schedule external cron requests to{' '}
+              <code className="font-mono">POST /api/jobs/run</code>.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+                  <tr>
+                    <th className="px-3 py-2">Job</th>
+                    <th className="px-3 py-2">Run Key</th>
+                    <th className="px-3 py-2">Status</th>
+                    <th className="px-3 py-2">Summary</th>
+                    <th className="px-3 py-2">Completed</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {jobRuns.map((run) => (
+                    <tr key={`${run.id}-${run.run_key}`}>
+                      <td className="px-3 py-2 font-mono font-semibold">{run.job_name}</td>
+                      <td className="px-3 py-2 font-mono text-[11px] text-slate-500">{run.run_key}</td>
+                      <td className="px-3 py-2">
+                        <StatusBadge status={run.status} />
+                      </td>
+                      <td className="px-3 py-2 text-slate-700 dark:text-slate-300">
+                        {run.summary}
+                        {run.error_message && (
+                          <div className="mt-0.5 text-[11px] text-rose-600 dark:text-rose-400">{run.error_message}</div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[11px] text-slate-500">
+                        {formatTimestamp(run.completed_at)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

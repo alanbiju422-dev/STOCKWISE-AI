@@ -17,14 +17,19 @@ from app.services.multi_agent_research import (
     run_multi_agent_debate,
     serialize_research_session,
 )
+from app.utils.access_control import require_mutation_access, require_workspace_access
 from app.utils.constants import SUPPORTED_STOCKS
-from app.utils.rate_limit import rate_limit_expensive
+from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
 from app.utils.security import validate_stock_symbol
 
 router = APIRouter(prefix="/debate", tags=["Multi-Agent Research Debate"])
 
 
-@router.get("/sessions", response_model=List[ResearchSessionListItem])
+@router.get(
+    "/sessions",
+    response_model=List[ResearchSessionListItem],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_debate_sessions(
     symbol: Optional[str] = Query(default=None, description="Optional NSE stock filter."),
     limit: int = Query(default=20, ge=1, le=100),
@@ -41,7 +46,11 @@ def get_debate_sessions(
     return [ResearchSessionListItem(**item) for item in items]
 
 
-@router.get("/sessions/{session_id}", response_model=ResearchSessionResponse)
+@router.get(
+    "/sessions/{session_id}",
+    response_model=ResearchSessionResponse,
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_debate_session_detail(
     session_id: int,
     db: Session = Depends(get_db),
@@ -57,14 +66,14 @@ def get_debate_session_detail(
     "/{symbol}",
     response_model=ResearchSessionResponse,
     status_code=201,
-    dependencies=[Depends(rate_limit_expensive)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
 def create_debate_session(
     symbol: str,
     body: Optional[DebateRunRequest] = None,
     db: Session = Depends(get_db),
 ) -> ResearchSessionResponse:
-    """Run Bull, Bear, Risk, and Chief Judge debate for a supported stock and persist session."""
+    """Run Bull, Bear, Risk, Round 2 Rebuttal, and Chief Judge debate for a supported stock and persist session."""
     normalized = validate_stock_symbol(symbol)
     if normalized not in SUPPORTED_STOCKS:
         raise HTTPException(

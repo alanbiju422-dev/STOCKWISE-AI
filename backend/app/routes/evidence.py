@@ -20,12 +20,19 @@ from app.services.evidence_verifier import (
     verify_and_store_claim,
 )
 from app.services.manipulation_detector import get_manipulation_demo_cases
+from app.utils.access_control import require_mutation_access, require_workspace_access
 from app.utils.constants import SUPPORTED_STOCKS, VALID_VERIFICATION_STATUSES
+from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
 
 router = APIRouter(prefix="/evidence", tags=["Evidence Verification & Manipulation Lab"])
 
 
-@router.post("/verify", response_model=EvidenceClaimResponse, status_code=201)
+@router.post(
+    "/verify",
+    response_model=EvidenceClaimResponse,
+    status_code=201,
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
+)
 def submit_and_verify_claim(
     request: EvidenceSubmitRequest,
     db: Session = Depends(get_db),
@@ -51,7 +58,11 @@ def submit_and_verify_claim(
     return EvidenceClaimResponse(**result)
 
 
-@router.get("/claims", response_model=List[EvidenceClaimResponse])
+@router.get(
+    "/claims",
+    response_model=List[EvidenceClaimResponse],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_submitted_claims(
     status: Optional[str] = Query(default=None, description="Filter by verification status."),
     limit: int = Query(default=50, ge=1, le=200),
@@ -68,7 +79,11 @@ def get_submitted_claims(
     return [EvidenceClaimResponse(**item) for item in records]
 
 
-@router.get("/claims/{claim_id}", response_model=EvidenceClaimResponse)
+@router.get(
+    "/claims/{claim_id}",
+    response_model=EvidenceClaimResponse,
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_single_claim(
     claim_id: int,
     db: Session = Depends(get_db),
@@ -80,7 +95,11 @@ def get_single_claim(
     return EvidenceClaimResponse(**serialize_claim_record(claim))
 
 
-@router.get("/history", response_model=List[VerificationAuditItem])
+@router.get(
+    "/history",
+    response_model=List[VerificationAuditItem],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_verification_audit_history(
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -92,6 +111,6 @@ def get_verification_audit_history(
 
 @router.get("/manipulation-demos", response_model=List[ManipulationDemoCase])
 def get_manipulation_demonstrations() -> List[ManipulationDemoCase]:
-    """Return curated Phase 1 rule-based manipulation-detection demonstration cases."""
+    """Return curated rule-based manipulation-detection demonstration cases (public educational demos)."""
     cases = get_manipulation_demo_cases()
     return [ManipulationDemoCase(**item) for item in cases]

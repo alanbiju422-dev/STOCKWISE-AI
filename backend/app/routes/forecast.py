@@ -20,15 +20,19 @@ from app.services.forecast_engine import (
     generate_four_week_forecast,
     get_accountability_summary,
 )
-from app.utils.access_control import require_mutation_access
+from app.utils.access_control import require_mutation_access, require_workspace_access
 from app.utils.constants import SUPPORTED_STOCKS
-from app.utils.rate_limit import rate_limit_expensive
+from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
 from app.utils.security import validate_stock_symbol
 
 router = APIRouter(prefix="/forecast", tags=["Forecasting & Accountability"])
 
 
-@router.get("/accountability", response_model=AccountabilitySummaryResponse)
+@router.get(
+    "/accountability",
+    response_model=AccountabilitySummaryResponse,
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def fetch_accountability_ledger(
     symbol: Optional[str] = Query(default=None),
     limit: int = Query(default=30, ge=1, le=100),
@@ -45,7 +49,11 @@ def fetch_accountability_ledger(
     return AccountabilitySummaryResponse(**payload)
 
 
-@router.get("/calibration", response_model=Optional[CalibrationBacktestResponse])
+@router.get(
+    "/calibration",
+    response_model=Optional[CalibrationBacktestResponse],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def fetch_latest_calibration(
     db: Session = Depends(get_db),
 ) -> Optional[CalibrationBacktestResponse]:
@@ -61,7 +69,7 @@ def fetch_latest_calibration(
     dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
 def trigger_walk_forward_backtest(
-    lookback: str = Query(default="2Y", description="Historical lookback window: 1Y, 2Y, or 5Y"),
+    lookback: str = Query(default="5Y", description="Historical lookback window: 1Y, 2Y, or 5Y"),
     refresh: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> CalibrationBacktestResponse:
@@ -79,7 +87,7 @@ def trigger_walk_forward_backtest(
 
 @router.post(
     "/evaluate-due",
-    dependencies=[Depends(require_mutation_access)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
 def trigger_due_forecast_evaluation(db: Session = Depends(get_db)) -> Dict[str, object]:
     """Evaluate any pending stored forecasts whose four-week horizon has elapsed using exact due-date historical closes."""
@@ -95,7 +103,7 @@ def trigger_due_forecast_evaluation(db: Session = Depends(get_db)) -> Dict[str, 
     "/{symbol}",
     response_model=ForecastResponse,
     status_code=201,
-    dependencies=[Depends(rate_limit_expensive)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
 def create_four_week_forecast(
     symbol: str,

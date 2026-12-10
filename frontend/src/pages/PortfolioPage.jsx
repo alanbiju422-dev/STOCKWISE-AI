@@ -41,6 +41,7 @@ const STRESS_SCENARIO_OPTIONS = [
   { key: 'sector_shock', label: 'Sector Shock (-15% / -3%)' },
   { key: 'multi_shock_contagion', label: 'Multi-Shock Contagion (-18%/-15%)' },
   { key: 'market_recovery', label: 'Market Recovery (+10% to +12%)' },
+  { key: 'custom', label: 'Custom Shocks' },
 ];
 
 export function PortfolioPage() {
@@ -74,8 +75,11 @@ export function PortfolioPage() {
   const [maxSec, setMaxSec] = useState(60);
   const [maxDd, setMaxDd] = useState(15);
 
-  // Stress test state (Phase C)
+  // Stress test state (Phase C + DEF-08 target/custom controls)
   const [stressKey, setStressKey] = useState('broad_market_decline');
+  const [stressTargetSymbol, setStressTargetSymbol] = useState('');
+  const [stressTargetSector, setStressTargetSector] = useState('');
+  const [customShocks, setCustomShocks] = useState({});
   const [stressResult, setStressResult] = useState(null);
   const [runningStress, setRunningStress] = useState(false);
 
@@ -285,16 +289,41 @@ export function PortfolioPage() {
     }
   };
 
-  const handleRunStressTest = async (scenarioOverride) => {
+  const handleRunStressTest = async (scenarioOverride, extraOverrides = {}) => {
     if (!selectedId) return;
     const keyToRun = scenarioOverride || stressKey;
     setStressKey(keyToRun);
+
+    const payload = { scenario_key: keyToRun };
+    const resolvedSym = extraOverrides.target_symbol ?? stressTargetSymbol;
+    const resolvedSec = extraOverrides.target_sector ?? stressTargetSector;
+    if (keyToRun === 'single_stock_decline' && resolvedSym) {
+      payload.target_symbol = resolvedSym;
+    }
+    if (keyToRun === 'sector_shock' && resolvedSec) {
+      payload.target_sector = resolvedSec;
+    }
+    if (keyToRun === 'custom') {
+      const sourceMap = extraOverrides.custom_shocks_pct ?? customShocks;
+      const numericShocks = {};
+      (detail?.holdings || []).forEach((h) => {
+        const rawVal = sourceMap[h.stock_symbol];
+        const parsed = rawVal === undefined || rawVal === '' ? -10 : Number(rawVal);
+        if (Number.isFinite(parsed)) {
+          numericShocks[h.stock_symbol] = parsed;
+        }
+      });
+      if (Object.keys(numericShocks).length === 0) {
+        setError(new Error('Add at least one holding and enter custom shock percentages between -80% and +100%.'));
+        return;
+      }
+      payload.custom_shocks_pct = numericShocks;
+    }
+
     setRunningStress(true);
     setError(null);
     try {
-      const res = await api.runPortfolioStressTest(selectedId, {
-        scenario_key: keyToRun,
-      });
+      const res = await api.runPortfolioStressTest(selectedId, payload);
       setStressResult(res);
     } catch (err) {
       setError(err);
@@ -871,6 +900,7 @@ export function PortfolioPage() {
                             <button
                               type="button"
                               onClick={() => openSellForm(h)}
+                              aria-label={`Sell ${h.stock_symbol}`}
                               className="inline-flex items-center gap-1 rounded-md border border-amber-300 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-300 dark:hover:bg-amber-950/30"
                             >
                               <MinusCircle className="h-3.5 w-3.5" />
@@ -912,9 +942,20 @@ export function PortfolioPage() {
                     key={sc.key}
                     type="button"
                     disabled={runningStress || detail.holdings.length === 0}
-                    onClick={() => handleRunStressTest(sc.key)}
+                    onClick={() => {
+                      if (sc.key === 'custom') {
+                        setStressKey('custom');
+                        const initMap = {};
+                        detail.holdings.forEach((h) => {
+                          initMap[h.stock_symbol] = customShocks[h.stock_symbol] ?? '-10';
+                        });
+                        setCustomShocks(initMap);
+                      } else {
+                        handleRunStressTest(sc.key);
+                      }
+                    }}
                     className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${
-                      stressKey === sc.key && stressResult
+                      stressKey === sc.key
                         ? 'border-slate-900 bg-slate-900 text-white dark:border-emerald-500 dark:bg-emerald-600/20 dark:text-emerald-200'
                         : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                     }`}
@@ -924,7 +965,118 @@ export function PortfolioPage() {
                 ))}
               </div>
             </div>
-            <div className="p-5 text-xs">
+            <div className="space-y-4 p-5 text-xs">
+              {/* Target stock / sector / custom stress controls (DEF-08) */}
+              {detail.holdings.length > 0 && stressKey === 'single_stock_decline' && (
+                <div className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div>
+                    <label htmlFor="stress-target-symbol" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      Target Stock for -20% Shock
+                    </label>
+                    <select
+                      id="stress-target-symbol"
+                      value={stressTargetSymbol || detail.holdings[0]?.stock_symbol || ''}
+                      onChange={(e) => setStressTargetSymbol(e.target.value)}
+                      className="mt-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      {detail.holdings.map((h) => (
+                        <option key={h.stock_symbol} value={h.stock_symbol}>
+                          {h.stock_symbol} ({h.company_name})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={runningStress}
+                    onClick={() =>
+                      handleRunStressTest('single_stock_decline', {
+                        target_symbol: stressTargetSymbol || detail.holdings[0]?.stock_symbol,
+                      })
+                    }
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                  >
+                    Apply Single-Stock Shock
+                  </button>
+                </div>
+              )}
+
+              {detail.holdings.length > 0 && stressKey === 'sector_shock' && (
+                <div className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div>
+                    <label htmlFor="stress-target-sector" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      Target Sector for -15% Shock (-3% spillover)
+                    </label>
+                    <select
+                      id="stress-target-sector"
+                      value={stressTargetSector || detail.holdings[0]?.sector || ''}
+                      onChange={(e) => setStressTargetSector(e.target.value)}
+                      className="mt-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                    >
+                      {[...new Set(detail.holdings.map((h) => h.sector))].map((sec) => (
+                        <option key={sec} value={sec}>
+                          {sec}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={runningStress}
+                    onClick={() =>
+                      handleRunStressTest('sector_shock', {
+                        target_sector: stressTargetSector || detail.holdings[0]?.sector,
+                      })
+                    }
+                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                  >
+                    Apply Sector Shock
+                  </button>
+                </div>
+              )}
+
+              {detail.holdings.length > 0 && stressKey === 'custom' && (
+                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="font-semibold text-slate-800 dark:text-slate-200">
+                    Custom Per-Holding Shock Percentages (-80% to +100%)
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {detail.holdings.map((h) => (
+                      <div key={h.stock_symbol}>
+                        <label
+                          htmlFor={`custom-shock-${h.stock_symbol}`}
+                          className="block font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+                        >
+                          {h.stock_symbol} Shock (%)
+                        </label>
+                        <input
+                          id={`custom-shock-${h.stock_symbol}`}
+                          type="number"
+                          min="-80"
+                          max="100"
+                          step="1"
+                          value={customShocks[h.stock_symbol] ?? '-10'}
+                          onChange={(e) =>
+                            setCustomShocks((prev) => ({
+                              ...prev,
+                              [h.stock_symbol]: e.target.value,
+                            }))
+                          }
+                          className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={runningStress}
+                    onClick={() => handleRunStressTest('custom')}
+                    className="rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                  >
+                    Run Custom Stress Test
+                  </button>
+                </div>
+              )}
               {runningStress ? (
                 <div className="flex items-center gap-2 py-4 text-slate-500">
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -1042,8 +1194,7 @@ export function PortfolioPage() {
                     {detail.transactions.map((t) => (
                       <tr key={t.id}>
                         <td className="px-4 py-2.5">
-                          <StatusBadge status={t.action === 'BUY' ? 'ACCEPT' : 'QUARANTINE'} />
-                          <span className="ml-1.5 font-mono text-[10px] font-semibold">{t.action}</span>
+                          <StatusBadge status={t.action} />
                         </td>
                         <td className="px-4 py-2.5 font-mono font-semibold">{t.stock_symbol}</td>
                         <td className="metric-value px-4 py-2.5">{t.quantity}</td>

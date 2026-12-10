@@ -15,6 +15,7 @@ Document integrity:
   independently prove authenticity of the document's claims.
 """
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -217,6 +218,8 @@ def evaluate_firewall_submission(
 
     # 4. Run evidence verification when possible (skip external fetch if prompt injection already flagged)
     verification_status = "INSUFFICIENT EVIDENCE"
+    ver_independently_retrieved = False
+    effective_trust_tier = inspection.trust_tier
     if not prompt_injection_detected and (run_live_verification and (cleaned_url or reference_passage)):
         ver_res = run_advanced_verification(
             db=db,
@@ -228,6 +231,27 @@ def evaluate_firewall_submission(
             prefer_reference_passage=prefer_reference_passage,
         )
         verification_status = ver_res["overall_status"]
+        ver_independently_retrieved = bool(ver_res.get("independently_retrieved", False))
+        effective_trust_tier = ver_res.get("effective_trust_tier") or inspection.trust_tier
+
+        if effective_trust_tier != inspection.trust_tier:
+            re_flags = evaluate_manipulation_rules(
+                f"{title or ''} {raw_content}",
+                replace(inspection, trust_tier=effective_trust_tier),
+            )
+            existing_codes = {i["code"] for i in indicators}
+            for flag in re_flags:
+                if flag["code"] not in existing_codes:
+                    indicators.append(
+                        {
+                            "code": flag["code"],
+                            "category": "Manipulation / Source Risk",
+                            "severity": flag["severity"].upper(),
+                            "title": flag["title"],
+                            "detail": flag["detail"],
+                        }
+                    )
+
         if verification_status == ADV_STATUS_CONTRADICTED:
             indicators.append(
                 {
@@ -300,7 +324,8 @@ def evaluate_firewall_submission(
         )
     elif (
         verification_status in {ADV_STATUS_VERIFIED, ADV_STATUS_PARTIALLY_VERIFIED}
-        and inspection.trust_tier in {"PRIMARY_OFFICIAL", "ESTABLISHED_MEDIA"}
+        and effective_trust_tier in {"PRIMARY_OFFICIAL", "ESTABLISHED_MEDIA"}
+        and (ver_independently_retrieved or prefer_reference_passage)
     ):
         action = ACTION_ACCEPT
         detection_category = "Verified / Trusted Financial Information"
@@ -308,7 +333,7 @@ def evaluate_firewall_submission(
         allowed = True
         explanation = (
             f"ACCEPTED by Information Firewall: source '{inspection.domain}' passed trust screening "
-            f"({inspection.trust_tier}) with {verification_status} corroboration and zero manipulation or "
+            f"({effective_trust_tier}) with {verification_status} corroboration and zero manipulation or "
             "prompt-injection indicators. Permitted into trusted research pipeline."
         )
         recommended_action = (
@@ -333,11 +358,11 @@ def evaluate_firewall_submission(
     fw_row = FirewallDecision(
         source_channel=source_channel,
         related_symbol=resolved_symbol,
-        submitted_title=title.strip() if title and title.strip() else None,
+        submitted_title=title.strip()[:500] if title and title.strip() else None,
         raw_content=raw_content,
         source_url=cleaned_url,
         source_domain=inspection.domain,
-        domain_trust_tier=inspection.trust_tier,
+        domain_trust_tier=effective_trust_tier,
         detection_category=detection_category,
         severity=severity,
         verification_status=verification_status,

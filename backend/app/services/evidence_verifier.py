@@ -8,10 +8,12 @@ Design guarantees:
 - Returns SOURCE UNAVAILABLE or NEEDS VERIFICATION if an external source cannot be accessed.
 """
 
+from dataclasses import replace
 from datetime import datetime, timezone
 import json
 import logging
 import re
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin
 
@@ -40,6 +42,43 @@ logger = logging.getLogger("stockwise.evidence")
 settings = get_settings()
 
 MAX_FETCH_BYTES = 512 * 1024  # 512 KB cap to prevent memory exhaustion on external fetches
+
+_FETCH_CTX = threading.local()
+
+SOFT_ERROR_TITLE_PATTERNS = re.compile(
+    r"\b(404|403\s+forbidden|401\s+unauthorized|500\s+internal|502\s+bad\s+gateway|"
+    r"503\s+service\s+unavailable|page\s+not\s+found|not\s+found|access\s+denied|"
+    r"error\s+404|attention\s+required|just\s+a\s+moment)\b",
+    re.IGNORECASE,
+)
+SOFT_ERROR_BODY_PATTERNS = re.compile(
+    r"\b(page\s+(?:you\s+requested\s+)?(?:could\s+not\s+be|was\s+not|cannot\s+be)\s+found|"
+    r"requested\s+url\s+was\s+not\s+found|the\s+page\s+does\s+not\s+exist|"
+    r"404\s+not\s+found|enable\s+javascript\s+and\s+cookies\s+to\s+continue|"
+    r"sorry,\s+you\s+have\s+been\s+blocked)\b",
+    re.IGNORECASE,
+)
+
+
+def clear_last_fetch_final_url() -> None:
+    _FETCH_CTX.final_url = None
+
+
+def get_last_fetch_final_url() -> Optional[str]:
+    return getattr(_FETCH_CTX, "final_url", None)
+
+
+def _text_mentions_target_entity(claim_text: str, source_text: str, resolved_symbol: Optional[str]) -> bool:
+    """If the claim explicitly names a supported company, verify the source text also mentions that company."""
+    if not resolved_symbol or resolved_symbol not in SUPPORTED_STOCKS:
+        return True
+    aliases = [str(a).lower() for a in SUPPORTED_STOCKS[resolved_symbol].get("aliases", [])]
+    claim_lower = (claim_text or "").lower()
+    mentioned_in_claim = [a for a in aliases if re.search(rf"\b{re.escape(a)}\b", claim_lower)]
+    if not mentioned_in_claim:
+        return True
+    source_lower = (source_text or "").lower()
+    return any(re.search(rf"\b{re.escape(a)}\b", source_lower) for a in aliases)
 
 STOPWORDS = {
     "about", "after", "again", "against", "also", "been", "before", "being", "between",
@@ -90,8 +129,10 @@ def _fetch_external_source(url: str) -> Tuple[bool, Optional[str], Optional[str]
         "User-Agent": "StockwiseAI-Phase1-Verifier/0.1 (+educational-research; non-commercial)",
         "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
     }
+    _FETCH_CTX.final_url = None
     max_redirects = 4
     redirect_statuses = {301, 302, 303, 307, 308}
+    initial_inspection = inspect_source_url(url)
 
     try:
         current_url = url
@@ -156,6 +197,23 @@ def _fetch_external_source(url: str) -> Tuple[bool, Optional[str], Optional[str]
         if raw_bytes is None:
             return False, None, None, "Could not retrieve readable content from the source URL."
 
+        if current_url != url:
+            final_inspection = inspect_source_url(current_url)
+            if (
+                final_inspection.trust_tier in {"SUSPICIOUS", "INVALID"}
+                or final_inspection.is_lookalike_spoof
+                or (
+                    initial_inspection.trust_tier in {"PRIMARY_OFFICIAL", "ESTABLISHED_MEDIA"}
+                    and final_inspection.trust_tier not in {"PRIMARY_OFFICIAL", "ESTABLISHED_MEDIA"}
+                )
+            ):
+                return (
+                    False,
+                    None,
+                    None,
+                    f"Source URL redirected away from verified host to untrusted or unverified domain '{final_inspection.domain}'.",
+                )
+
         decoded = raw_bytes.decode("utf-8", errors="ignore")
         soup = BeautifulSoup(decoded, "html.parser")
         for tag in soup(["script", "style", "noscript", "svg", "iframe", "header", "footer", "nav"]):
@@ -172,6 +230,17 @@ def _fetch_external_source(url: str) -> Tuple[bool, Optional[str], Optional[str]
                 "Source page returned minimal readable text (possibly JavaScript-rendered, paywalled, or bot-protected).",
             )
 
+        if (title and SOFT_ERROR_TITLE_PATTERNS.search(title) and len(body_text) < 2000) or (
+            SOFT_ERROR_BODY_PATTERNS.search(body_text[:1200]) and len(body_text) < 1600
+        ):
+            return (
+                False,
+                title or None,
+                None,
+                "Source page appears to be an error, challenge, or 'Not Found' page rather than substantive content.",
+            )
+
+        _FETCH_CTX.final_url = current_url
         return True, title or None, body_text, None
     except httpx.TimeoutException:
         return False, None, None, f"Timed out after {settings.http_timeout_seconds}s while attempting to access the source URL."
@@ -263,13 +332,15 @@ def verify_and_store_claim(
     resolved_symbol = _detect_related_symbol(original_claim, related_symbol)
 
     inspection: URLInspectionResult = inspect_source_url(original_url)
-    flags = evaluate_manipulation_rules(original_claim, inspection)
+    effective_inspection = inspection
+    flags = evaluate_manipulation_rules(original_claim, effective_inspection)
 
     fetched_excerpt: Optional[str] = None
     source_title: Optional[str] = None
     fetch_attempted = False
     fetch_succeeded = False
     corroboration: Optional[Dict[str, Any]] = None
+    stored_trust_tier = effective_inspection.trust_tier
 
     high_severity_flags = [f for f in flags if f["severity"] == "high"]
 
@@ -301,25 +372,44 @@ def verify_and_store_claim(
     # Branch 3: Fetchable external HTTP(S) source
     else:
         fetch_attempted = True
+        clear_last_fetch_final_url()
         fetch_succeeded, source_title, extracted_text, fetch_error = _fetch_external_source(inspection.normalized_url)
+        final_url = get_last_fetch_final_url()
+        if fetch_succeeded and final_url and final_url != inspection.normalized_url:
+            effective_inspection = inspect_source_url(final_url)
+            flags = evaluate_manipulation_rules(original_claim, effective_inspection)
+            high_severity_flags = [f for f in flags if f["severity"] == "high"]
 
         if not fetch_succeeded or not extracted_text:
+            # Never preserve PRIMARY_OFFICIAL / ESTABLISHED_MEDIA credit when source retrieval failed
+            if effective_inspection.trust_tier == "SUSPICIOUS" or effective_inspection.is_lookalike_spoof:
+                stored_trust_tier = effective_inspection.trust_tier
+            else:
+                stored_trust_tier = "UNREACHABLE_SOURCE"
+
+            unretrieved_view = replace(effective_inspection, trust_tier=stored_trust_tier)
+            flags = evaluate_manipulation_rules(original_claim, unretrieved_view)
+            high_severity_flags = [f for f in flags if f["severity"] == "high"]
+
             # Never fabricate evidence when external fetch fails
-            if inspection.trust_tier == "SUSPICIOUS" or inspection.is_lookalike_spoof:
+            if effective_inspection.trust_tier == "SUSPICIOUS" or effective_inspection.is_lookalike_spoof or high_severity_flags:
                 status = STATUS_UNSUPPORTED
                 explanation = (
-                    f"The source URL ({inspection.domain}) could not be retrieved ({fetch_error}) and exhibits "
-                    "suspicious or spoofed domain characteristics. Treated as UNSUPPORTED."
+                    f"The source URL ({effective_inspection.domain}) could not be retrieved ({fetch_error}) and exhibits "
+                    "unverified high-risk or suspicious characteristics. Treated as UNSUPPORTED."
                 )
             else:
                 status = STATUS_SOURCE_UNAVAILABLE
                 explanation = (
-                    f"Unable to access external source at '{inspection.domain}': {fetch_error} "
+                    f"Unable to access external source at '{effective_inspection.domain}': {fetch_error} "
                     "STOCKWISE AI does not invent evidence when a source is unreachable."
                 )
         else:
+            stored_trust_tier = effective_inspection.trust_tier
             fetched_excerpt = sanitize_untrusted_text(extracted_text, max_length=360)
-            corroboration = _evaluate_corroboration(original_claim, f"{source_title or ''} {extracted_text}")
+            combined_source = f"{source_title or ''} {extracted_text}"
+            corroboration = _evaluate_corroboration(original_claim, combined_source)
+            entity_ok = _text_mentions_target_entity(original_claim, combined_source, resolved_symbol)
 
             overlap = corroboration["overlap_ratio"]
             numeric_ratio = corroboration["numeric_ratio"]
@@ -329,13 +419,19 @@ def verify_and_store_claim(
             if contradictions:
                 flags = evaluate_manipulation_rules(
                     original_claim,
-                    inspection,
+                    effective_inspection,
                     mismatch_detail=f"Retrieved source contains denial/debunking cues ({', '.join(contradictions)}).",
+                )
+            elif not entity_ok:
+                flags = evaluate_manipulation_rules(
+                    original_claim,
+                    effective_inspection,
+                    mismatch_detail="Retrieved source page does not discuss the target company named in the claim.",
                 )
             elif overlap < 0.20 or (corroboration["claim_numbers"] and numeric_ratio == 0.0):
                 flags = evaluate_manipulation_rules(
                     original_claim,
-                    inspection,
+                    effective_inspection,
                     mismatch_detail=(
                         f"Low textual corroboration ({int(overlap * 100)}% keyword overlap) or key numerical "
                         "figures from the claim were not found in the retrieved source text."
@@ -347,40 +443,46 @@ def verify_and_store_claim(
             if contradictions:
                 status = STATUS_UNSUPPORTED
                 explanation = (
-                    f"The accessible source at '{inspection.domain}' contains explicit refutation or debunking "
+                    f"The accessible source at '{effective_inspection.domain}' contains explicit refutation or debunking "
                     f"indicators ({', '.join(contradictions)}). Available evidence does not support the claim."
                 )
-            elif inspection.trust_tier == "SUSPICIOUS" or inspection.is_lookalike_spoof:
+            elif effective_inspection.trust_tier == "SUSPICIOUS" or effective_inspection.is_lookalike_spoof:
                 status = STATUS_UNSUPPORTED
                 explanation = (
-                    f"Although '{inspection.domain}' was reachable, it failed domain-trust checks "
+                    f"Although '{effective_inspection.domain}' was reachable, it failed domain-trust checks "
                     f"({', '.join(f['title'] for f in high_severity_flags) or 'untrusted source'}). "
                     "Claims backed solely by suspicious or lookalike domains are not accepted as verified evidence."
+                )
+            elif not entity_ok:
+                status = STATUS_UNSUPPORTED
+                explanation = (
+                    f"Retrieved content from '{effective_inspection.domain}' does not reference the company named in the claim "
+                    "(unrelated source document). Treated as UNSUPPORTED."
                 )
             elif overlap < 0.20 or (corroboration["claim_numbers"] and numeric_ratio == 0.0):
                 status = STATUS_UNSUPPORTED
                 explanation = (
-                    f"Fetched content from '{inspection.domain}' showed insufficient corroboration "
+                    f"Fetched content from '{effective_inspection.domain}' showed insufficient corroboration "
                     f"({int(overlap * 100)}% key-term overlap; numeric match {int(numeric_ratio * 100)}%). "
                     "The retrieved page does not support the submitted financial claim."
                 )
             elif (
-                inspection.trust_tier in {"PRIMARY_OFFICIAL", "ESTABLISHED_MEDIA"}
+                effective_inspection.trust_tier in {"PRIMARY_OFFICIAL", "ESTABLISHED_MEDIA"}
                 and not high_severity_flags
                 and overlap >= 0.45
                 and numeric_ratio >= 0.5
             ):
                 status = STATUS_VERIFIED
                 explanation = (
-                    f"Supporting evidence was retrieved from recognized {inspection.trust_tier.replace('_', ' ').lower()} "
-                    f"domain '{inspection.domain}' with {int(overlap * 100)}% key-term corroboration and no high-severity "
+                    f"Supporting evidence was retrieved from recognized {effective_inspection.trust_tier.replace('_', ' ').lower()} "
+                    f"domain '{effective_inspection.domain}' with {int(overlap * 100)}% key-term corroboration and no high-severity "
                     "manipulation flags. (Phase 1 automated check; review primary filing for complete context.)"
                 )
             else:
                 status = STATUS_NEEDS_VERIFICATION
                 reasons: List[str] = []
-                if inspection.trust_tier == "UNVERIFIED_GENERAL":
-                    reasons.append(f"domain '{inspection.domain}' is not on the curated primary/established financial registry")
+                if effective_inspection.trust_tier == "UNVERIFIED_GENERAL":
+                    reasons.append(f"domain '{effective_inspection.domain}' is not on the curated primary/established financial registry")
                 if overlap < 0.45:
                     reasons.append(f"partial textual overlap ({int(overlap * 100)}%)")
                 if corroboration["claim_numbers"] and numeric_ratio < 0.5:
@@ -397,7 +499,7 @@ def verify_and_store_claim(
                     + "."
                 )
 
-    recommended_action = _recommended_action_for(status, inspection.trust_tier, resolved_symbol)
+    recommended_action = _recommended_action_for(status, stored_trust_tier, resolved_symbol)
     now = datetime.now(timezone.utc)
 
     # Persist claim and audit history in SQLite
@@ -408,8 +510,8 @@ def verify_and_store_claim(
         submitted_at=now,
         verification_status=status,
         verification_explanation=explanation,
-        source_domain=inspection.domain,
-        domain_trust_tier=inspection.trust_tier,
+        source_domain=effective_inspection.domain,
+        domain_trust_tier=stored_trust_tier,
         manipulation_flags_json=json.dumps(flags),
         recommended_action=recommended_action,
         fetched_excerpt=fetched_excerpt,

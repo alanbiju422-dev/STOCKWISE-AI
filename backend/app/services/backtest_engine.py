@@ -1,15 +1,18 @@
-"""Leakage-Free Walk-Forward Backtesting & Honest Probability Calibration Engine (Phase D).
+"""Leakage-Free Walk-Forward Backtesting & Honest Probability Calibration Engine (Phase D / DEF-03).
 
 Design guarantees:
+- Single canonical feature pipeline (`extract_calibrated_technical_features`) shared identically
+  between walk-forward calibration training (`backtest_engine.py`) and live inference (`forecast_engine.py`),
+  eliminating train/serve feature skew.
 - Strict chronological causality: features at day t use ONLY closing prices at indices <= t.
 - Non-overlapping 20-trading-day (~4-week / 28-calendar-day) evaluation steps.
 - Explicit embargo gap between calibration training window and out-of-sample (OOS) test window
   so no training target date overlaps any test prediction timestamp.
 - Evaluates BOTH Platt scaling (L2-regularized logistic calibration) and PAVA Isotonic Regression
   in pure NumPy/Python without heavy external ML dependencies.
-- Sets is_calibrated=True ONLY when sufficient chronological observations exist AND out-of-sample
-  Brier score genuinely improves over uncalibrated probabilities. Otherwise preserves Uncalibrated
-  status and explains why honestly.
+- Sets is_calibrated=True ONLY when sufficient chronological observations AND distinct OOS calendar
+  periods exist AND out-of-sample Brier score genuinely improves over uncalibrated probabilities.
+  Otherwise preserves Uncalibrated status and explains why honestly.
 """
 
 from datetime import datetime, timezone
@@ -35,6 +38,25 @@ HORIZON_TRADING_DAYS = 20  # ~4 calendar weeks on NSE
 MIN_LOOKBACK_BARS = 65
 MIN_TOTAL_OBSERVATIONS = 30
 MIN_OOS_OBSERVATIONS = 12
+MIN_DISTINCT_OOS_PERIODS = 4
+
+# Canonical train/serve feature schema contract (DEF-03 / AUDIT-005)
+CALIBRATED_TECHNICAL_WINDOW_BARS = 126  # Fixed ~6M trailing trading-day window across BOTH backtest and live forecast
+CALIBRATION_FEATURE_SCHEMA_VERSION = "tech_v3_rolling126"
+CALIBRATED_TECHNICAL_FEATURE_ORDER: Tuple[str, ...] = (
+    "relative_momentum",
+    "moving_average_trend",
+    "rsi_balance",
+    "volatility_drawdown_adj",
+)
+CALIBRATED_TECHNICAL_WEIGHTS: Dict[str, float] = {
+    "relative_momentum": 0.37,
+    "moving_average_trend": 0.27,
+    "rsi_balance": 0.16,
+    "volatility_drawdown_adj": 0.20,
+}
+LOGIT_SCALE_FACTOR = 1.45
+MIN_TECHNICAL_COVERAGE = 0.40
 
 
 def _utc_iso(dt: Optional[datetime] = None) -> str:
@@ -53,78 +75,164 @@ def _sigmoid(z: float) -> float:
     return 1.0 / (1.0 + math.exp(-z_c))
 
 
-def compute_causal_price_features(
+def extract_calibrated_technical_features(
     stock_closes: pd.Series,
     bench_closes: pd.Series,
-) -> Tuple[Dict[str, Optional[float]], Optional[float], Optional[float], float]:
-    """Compute strictly causal price/risk features using ONLY bars up to the final index.
+) -> Dict[str, Any]:
+    """Single source-of-truth causal technical feature & logit pipeline for BOTH training and inference.
 
-    Returns: (feature_scores_dict, raw_logit, uncalibrated_prob, coverage_ratio)
+    Strictly windows both input series to the trailing CALIBRATED_TECHNICAL_WINDOW_BARS (126 trading days,
+    matching the live 6M history feed) so annualized volatility, maximum drawdown, SMAs, returns, and RSI
+    are computed over identical horizons during walk-forward backtesting and live forecasting.
     """
-    scores: Dict[str, Optional[float]] = {
-        "relative_momentum": None,
-        "moving_average_trend": None,
-        "rsi_balance": None,
-        "volatility_drawdown_adj": None,
+    stock_window = stock_closes.dropna().tail(CALIBRATED_TECHNICAL_WINDOW_BARS)
+    bench_window = bench_closes.dropna().tail(CALIBRATED_TECHNICAL_WINDOW_BARS)
+
+    scores: Dict[str, Optional[float]] = {k: None for k in CALIBRATED_TECHNICAL_FEATURE_ORDER}
+    raw_details: Dict[str, Optional[float]] = {
+        "stock_return_20d_pct": None,
+        "benchmark_return_20d_pct": None,
+        "stock_return_60d_pct": None,
+        "benchmark_return_60d_pct": None,
+        "excess_return_20d_pct": None,
+        "excess_return_60d_pct": None,
+        "distance_vs_sma20_pct": None,
+        "distance_vs_sma50_pct": None,
+        "rsi_14": None,
+        "stock_volatility_pct": None,
+        "benchmark_volatility_pct": None,
+        "max_drawdown_pct": None,
     }
 
     # 1. Relative 20D & 60D excess return vs NIFTY 50
-    s_ret_20 = compute_period_return(stock_closes, 20)
-    b_ret_20 = compute_period_return(bench_closes, 20)
-    s_ret_60 = compute_period_return(stock_closes, 60)
-    b_ret_60 = compute_period_return(bench_closes, 60)
+    s_ret_20 = compute_period_return(stock_window, 20)
+    b_ret_20 = compute_period_return(bench_window, 20)
+    s_ret_60 = compute_period_return(stock_window, 60)
+    b_ret_60 = compute_period_return(bench_window, 60)
+
+    raw_details["stock_return_20d_pct"] = s_ret_20
+    raw_details["benchmark_return_20d_pct"] = b_ret_20
+    raw_details["stock_return_60d_pct"] = s_ret_60
+    raw_details["benchmark_return_60d_pct"] = b_ret_60
 
     if s_ret_20 is not None and b_ret_20 is not None:
         excess_20 = s_ret_20 - b_ret_20
         excess_60 = (s_ret_60 - b_ret_60) if (s_ret_60 is not None and b_ret_60 is not None) else None
+        raw_details["excess_return_20d_pct"] = round(excess_20, 2)
+        raw_details["excess_return_60d_pct"] = round(excess_60, 2) if excess_60 is not None else None
         blend = (0.65 * excess_20 + 0.35 * excess_60) if excess_60 is not None else excess_20
         scores["relative_momentum"] = round(math.tanh(blend / 6.0), 4)
 
     # 2. Moving Average Structure (Price vs 20D & 50D SMA)
-    if len(stock_closes) >= 20:
-        latest_c = float(stock_closes.iloc[-1])
-        sma20 = float(stock_closes.tail(20).mean())
+    if len(stock_window) >= 20:
+        latest_c = float(stock_window.iloc[-1])
+        sma20 = float(stock_window.tail(20).mean())
         dist20 = ((latest_c - sma20) / sma20) * 100.0 if sma20 > 0 else 0.0
-        if len(stock_closes) >= 50:
-            sma50 = float(stock_closes.tail(50).mean())
+        raw_details["distance_vs_sma20_pct"] = round(dist20, 2)
+        if len(stock_window) >= 50:
+            sma50 = float(stock_window.tail(50).mean())
             dist50 = ((latest_c - sma50) / sma50) * 100.0 if sma50 > 0 else 0.0
+            raw_details["distance_vs_sma50_pct"] = round(dist50, 2)
             scores["moving_average_trend"] = round(math.tanh((0.5 * dist20 + 0.5 * dist50) / 5.0), 4)
         else:
             scores["moving_average_trend"] = round(math.tanh(dist20 / 5.0), 4)
 
     # 3. 14D RSI Balance
-    rsi_14 = compute_rsi(stock_closes, 14)
+    rsi_14 = compute_rsi(stock_window, 14)
+    raw_details["rsi_14"] = rsi_14
     if rsi_14 is not None:
         if rsi_14 <= 68.0:
             scores["rsi_balance"] = round(_clamp((rsi_14 - 50.0) / 25.0, -1.0, 0.8), 4)
         else:
             scores["rsi_balance"] = round(_clamp(0.6 - ((rsi_14 - 68.0) / 14.0), -0.8, 0.6), 4)
 
-    # 4. Volatility & Drawdown Adjustment
-    stock_vol = compute_annualized_volatility(stock_closes)
-    bench_vol = compute_annualized_volatility(bench_closes)
-    stock_dd = compute_max_drawdown(stock_closes)
+    # 4. Volatility & Drawdown Adjustment (strictly over fixed 126-bar window)
+    stock_vol = compute_annualized_volatility(stock_window)
+    bench_vol = compute_annualized_volatility(bench_window)
+    stock_dd = compute_max_drawdown(stock_window)
+    raw_details["stock_volatility_pct"] = stock_vol
+    raw_details["benchmark_volatility_pct"] = bench_vol
+    raw_details["max_drawdown_pct"] = stock_dd
+
     if stock_vol is not None:
         ref_vol = bench_vol if bench_vol is not None else 16.0
         vol_spread = stock_vol - ref_vol
         dd_penalty = (abs(stock_dd) - 12.0) / 20.0 if (stock_dd is not None and abs(stock_dd) > 12.0) else 0.0
         scores["volatility_drawdown_adj"] = round(_clamp((-vol_spread / 18.0) - max(0.0, dd_penalty * 0.5), -1.0, 0.6), 4)
 
-    weights = {
-        "relative_momentum": 0.37,
-        "moving_average_trend": 0.27,
-        "rsi_balance": 0.16,
-        "volatility_drawdown_adj": 0.20,
-    }
-    avail = [k for k, v in scores.items() if v is not None]
-    coverage = sum(weights[k] for k in avail)
-    if coverage < 0.40:
-        return scores, None, None, round(coverage, 3)
+    avail = [k for k in CALIBRATED_TECHNICAL_FEATURE_ORDER if scores[k] is not None]
+    coverage = sum(CALIBRATED_TECHNICAL_WEIGHTS[k] for k in avail)
+    if coverage < MIN_TECHNICAL_COVERAGE:
+        return {
+            "feature_schema_version": CALIBRATION_FEATURE_SCHEMA_VERSION,
+            "feature_order": list(CALIBRATED_TECHNICAL_FEATURE_ORDER),
+            "feature_scores": scores,
+            "raw_details": raw_details,
+            "raw_logit": None,
+            "uncalibrated_prob": None,
+            "coverage_ratio": round(coverage, 3),
+        }
 
-    weighted_sig = sum((weights[k] / coverage) * float(scores[k]) for k in avail)
-    raw_logit = weighted_sig * coverage * 1.45
+    weighted_sig = sum((CALIBRATED_TECHNICAL_WEIGHTS[k] / coverage) * float(scores[k]) for k in avail)
+    raw_logit = weighted_sig * coverage * LOGIT_SCALE_FACTOR
     prob = round(_clamp(_sigmoid(raw_logit), 0.15, 0.85), 4)
-    return scores, round(raw_logit, 4), prob, round(coverage, 3)
+    return {
+        "feature_schema_version": CALIBRATION_FEATURE_SCHEMA_VERSION,
+        "feature_order": list(CALIBRATED_TECHNICAL_FEATURE_ORDER),
+        "feature_scores": scores,
+        "raw_details": raw_details,
+        "raw_logit": round(raw_logit, 4),
+        "uncalibrated_prob": prob,
+        "coverage_ratio": round(coverage, 3),
+    }
+
+
+def compute_causal_price_features(
+    stock_closes: pd.Series,
+    bench_closes: pd.Series,
+) -> Tuple[Dict[str, Optional[float]], Optional[float], Optional[float], float]:
+    """Backward-compatible wrapper returning (feature_scores, raw_logit, uncalibrated_prob, coverage_ratio)."""
+    bundle = extract_calibrated_technical_features(stock_closes, bench_closes)
+    return (
+        bundle["feature_scores"],
+        bundle["raw_logit"],
+        bundle["uncalibrated_prob"],
+        bundle["coverage_ratio"],
+    )
+
+
+def extract_calibration_schema_version(row: Optional[CalibrationRun]) -> Optional[str]:
+    """Read schema tag embedded in CalibrationRun assumptions to prevent train/serve skew."""
+    if row is None:
+        return None
+    try:
+        assumptions = json.loads(row.assumptions_json or "[]")
+    except Exception:
+        return None
+    for item in assumptions:
+        text_item = str(item)
+        if "[schema:" in text_item:
+            start = text_item.find("[schema:") + len("[schema:")
+            end = text_item.find("]", start)
+            if end > start:
+                return text_item[start:end].strip()
+    return None
+
+
+def is_calibration_compatible(row: Optional[CalibrationRun]) -> Tuple[bool, str]:
+    """Verify whether a persisted CalibrationRun matches the active inference feature schema."""
+    if row is None:
+        return False, "No persisted walk-forward calibration run found."
+    if not row.is_calibrated:
+        return False, "Latest walk-forward calibration run preserved Uncalibrated status."
+    schema_ver = extract_calibration_schema_version(row)
+    if schema_ver != CALIBRATION_FEATURE_SCHEMA_VERSION:
+        return (
+            False,
+            f"Calibration run #{row.id} schema '{schema_ver or 'legacy_unversioned'}' does not match "
+            f"current inference schema '{CALIBRATION_FEATURE_SCHEMA_VERSION}'; falling back to Uncalibrated.",
+        )
+    return True, "Compatible schema verified."
 
 
 def fit_platt_scaling(raw_logits: np.ndarray, targets: np.ndarray, l2_reg: float = 0.25) -> Tuple[float, float]:
@@ -148,7 +256,6 @@ def fit_platt_scaling(raw_logits: np.ndarray, targets: np.ndarray, l2_reg: float
         p = 1.0 / (1.0 + np.exp(-lin))
         w = np.maximum(p * (1.0 - p), 1e-6)
 
-        # Gradient of negative log-likelihood + L2 penalty toward (a=1, b=0)
         g_a = float(np.sum((p - y_smooth) * z)) + l2_reg * (a - 1.0)
         g_b = float(np.sum(p - y_smooth)) + l2_reg * b
 
@@ -179,7 +286,6 @@ def fit_isotonic_pava(probs: np.ndarray, targets: np.ndarray) -> List[Dict[str, 
     x_sorted = probs[order]
     y_sorted = targets[order]
 
-    # Each block: [x_min, x_max, sum_y, count]
     blocks: List[List[float]] = []
     for xv, yv in zip(x_sorted, y_sorted):
         blocks.append([float(xv), float(xv), float(yv), 1.0])
@@ -258,7 +364,7 @@ def _metric_bundle(probs: np.ndarray, targets: np.ndarray) -> Dict[str, Optional
 
 def run_walk_forward_backtest_and_calibration(
     db: Session,
-    lookback_range: str = "2Y",
+    lookback_range: str = "5Y",
     force_refresh: bool = False,
     persist: bool = True,
 ) -> Dict[str, Any]:
@@ -267,7 +373,7 @@ def run_walk_forward_backtest_and_calibration(
     """
     rk = lookback_range.upper()
     if rk not in {"1Y", "2Y", "5Y"}:
-        rk = "2Y"
+        rk = "5Y"
 
     bench_hist = get_stock_history(BENCHMARK_INDEX["symbol"], range_key=rk, db=db, force_refresh=force_refresh)
     bench_pts = bench_hist.get("points") or []
@@ -302,11 +408,12 @@ def run_walk_forward_backtest_and_calibration(
         # Non-overlapping chronological walk-forward steps (step = 20 trading days)
         for t in range(MIN_LOOKBACK_BARS, n_bars - HORIZON_TRADING_DAYS, HORIZON_TRADING_DAYS):
             attempted_slots += 1
-            # STRICT CAUSALITY: slice ONLY <= t
             s_past = aligned["stock"].iloc[: t + 1]
             b_past = aligned["bench"].iloc[: t + 1]
 
-            _, raw_logit, raw_prob, _ = compute_causal_price_features(s_past, b_past)
+            bundle = extract_calibrated_technical_features(s_past, b_past)
+            raw_logit = bundle["raw_logit"]
+            raw_prob = bundle["uncalibrated_prob"]
             if raw_logit is None or raw_prob is None:
                 continue
 
@@ -343,17 +450,20 @@ def run_walk_forward_backtest_and_calibration(
     coverage_pct = round((total_obs / attempted_slots) * 100.0, 2) if attempted_slots > 0 else 0.0
 
     assumptions = [
+        f"Unified train/serve feature contract [schema:{CALIBRATION_FEATURE_SCHEMA_VERSION}]: "
+        f"{', '.join(CALIBRATED_TECHNICAL_FEATURE_ORDER)} computed strictly on trailing {CALIBRATED_TECHNICAL_WINDOW_BARS} "
+        f"date-aligned trading bars (~6M) (weights 37%/27%/16%/20%, scale {LOGIT_SCALE_FACTOR}).",
         f"Chronological walk-forward backtest over {rk} NSE daily closes with non-overlapping {HORIZON_TRADING_DAYS}-trading-day (~4-week) horizons.",
-        "Strict anti-leakage guarantee: features at date t use exclusively closes <= t; out-of-sample test dates begin strictly after the latest training target date (embargoed split).",
-        "Backtest evaluates price/risk technical features only; historical point-in-time news and restated fundamental snapshots are not backfilled to avoid lookahead bias.",
-        "Probability calibration is marked is_calibrated=True ONLY when sufficient out-of-sample observations exist and calibrated Brier score improves over uncalibrated Brier.",
+        "Strict anti-leakage guarantee: features at date t use exclusively closes in (t - 125 .. t]; out-of-sample test dates begin strictly after the latest training target date (embargoed split).",
+        "Live calibrated inference applies Platt/Isotonic strictly to the exact same 126-bar 4-feature technical logit/probability; fundamentals and verified evidence are reported separately as contextual research overlays to prevent feature skew.",
+        "Probability calibration is marked is_calibrated=True ONLY when sufficient out-of-sample observations and distinct calendar windows exist AND calibrated Brier strictly improves over uncalibrated Brier and remains below 0.25.",
     ]
 
-    # Chronological embargoed split: first 60% train, OOS strictly where prediction_date > max(train target_date)
     split_idx = int(total_obs * 0.60)
     train_obs = observations[:split_idx]
     max_train_target_date = max((o["target_date"] for o in train_obs), default="")
     oos_obs = [o for o in observations[split_idx:] if o["prediction_date"] > max_train_target_date]
+    distinct_oos_dates = len({o["prediction_date"] for o in oos_obs})
 
     platt_a: Optional[float] = None
     platt_b: Optional[float] = None
@@ -369,13 +479,17 @@ def run_walk_forward_backtest_and_calibration(
     per_symbol_metrics: Dict[str, Any] = {}
     period_metrics: List[Dict[str, Any]] = []
 
-    if total_obs < MIN_TOTAL_OBSERVATIONS or len(oos_obs) < MIN_OOS_OBSERVATIONS:
+    if (
+        total_obs < MIN_TOTAL_OBSERVATIONS
+        or len(oos_obs) < MIN_OOS_OBSERVATIONS
+        or distinct_oos_dates < MIN_DISTINCT_OOS_PERIODS
+    ):
         calibration_reason = (
             f"Uncalibrated preserved: collected {total_obs} chronological observation(s) "
-            f"({len(oos_obs)} embargoed out-of-sample), below the required minimum "
-            f"({MIN_TOTAL_OBSERVATIONS} total / {MIN_OOS_OBSERVATIONS} OOS) for statistical calibration."
+            f"({len(oos_obs)} embargoed out-of-sample across {distinct_oos_dates} distinct calendar dates), "
+            f"below the required minimum ({MIN_TOTAL_OBSERVATIONS} total / {MIN_OOS_OBSERVATIONS} OOS / "
+            f"{MIN_DISTINCT_OOS_PERIODS} distinct OOS dates) for statistical calibration."
         )
-        # Still compute transparent uncalibrated metrics if any observations exist
         if total_obs >= 5:
             all_p = np.array([o["raw_prob"] for o in observations], dtype="float64")
             all_y = np.array([o["target"] for o in observations], dtype="float64")
@@ -405,7 +519,6 @@ def run_walk_forward_backtest_and_calibration(
         m_iso = _metric_bundle(oos_iso, oos_y)
 
         uncal_brier = m_uncal["brier"]
-        # Select better OOS calibrator (prefer Platt on ties for smooth extrapolation)
         if m_iso["brier"] is not None and m_platt["brier"] is not None and m_iso["brier"] + 0.002 < m_platt["brier"]:
             chosen_method = "ISOTONIC_PAVA"
             best_cal_probs = oos_iso
@@ -423,21 +536,20 @@ def run_walk_forward_backtest_and_calibration(
         if (
             uncal_brier is not None
             and cal_brier is not None
-            and cal_brier < uncal_brier
-            and cal_brier <= 0.28
+            and cal_brier < min(uncal_brier, 0.25)
         ):
             is_calibrated = True
             calibration_reason = (
                 f"Calibrated via {chosen_method.replace('_', ' ').title()} on {len(train_obs)} training windows "
-                f"and validated on {len(oos_obs)} embargoed out-of-sample windows: OOS Brier improved from "
-                f"{uncal_brier:.4f} (uncalibrated) to {cal_brier:.4f} (calibrated)."
+                f"and validated on {len(oos_obs)} embargoed out-of-sample windows ({distinct_oos_dates} distinct dates): "
+                f"OOS Brier improved from {uncal_brier:.4f} (uncalibrated) to {cal_brier:.4f} (calibrated, < 0.25 gate)."
             )
             eval_probs_for_breakdown = best_cal_probs
         else:
             is_calibrated = False
             calibration_reason = (
-                f"Uncalibrated preserved: {chosen_method.replace('_', ' ').title()} did not beat uncalibrated "
-                f"out-of-sample Brier ({cal_brier:.4f} vs {uncal_brier:.4f} across {len(oos_obs)} OOS windows). "
+                f"Uncalibrated preserved: {chosen_method.replace('_', ' ').title()} did not meet validation gates "
+                f"(calibrated Brier {cal_brier:.4f} vs uncalibrated {uncal_brier:.4f} and < 0.25 threshold across {len(oos_obs)} OOS windows). "
                 "Refusing to force calibrated status."
             )
             mae = m_uncal["mae"]
@@ -447,7 +559,6 @@ def run_walk_forward_backtest_and_calibration(
 
         reliability_curve = compute_reliability_bins(eval_probs_for_breakdown, oos_y)
 
-        # Per-symbol OOS breakdown
         for sym in SUPPORTED_STOCKS.keys():
             idxs = [i for i, o in enumerate(oos_obs) if o["symbol"] == sym]
             if idxs:
@@ -457,7 +568,6 @@ def run_walk_forward_backtest_and_calibration(
                     **sym_m,
                 }
 
-        # Per-period OOS breakdown
         periods = sorted({o["period_label"] for o in oos_obs})
         for p_lbl in periods:
             idxs = [i for i, o in enumerate(oos_obs) if o["period_label"] == p_lbl]
@@ -502,6 +612,8 @@ def run_walk_forward_backtest_and_calibration(
         "lookback_range": rk,
         "horizon_trading_days": HORIZON_TRADING_DAYS,
         "calibration_method": chosen_method,
+        "feature_schema_version": CALIBRATION_FEATURE_SCHEMA_VERSION,
+        "feature_order": list(CALIBRATED_TECHNICAL_FEATURE_ORDER),
         "is_calibrated": is_calibrated,
         "calibration_reason": calibration_reason,
         "total_observations": total_obs,
@@ -529,6 +641,8 @@ def serialize_calibration_run(row: CalibrationRun) -> Dict[str, Any]:
         "lookback_range": row.lookback_range,
         "horizon_trading_days": row.horizon_trading_days,
         "calibration_method": row.calibration_method,
+        "feature_schema_version": extract_calibration_schema_version(row) or "legacy_unversioned",
+        "feature_order": list(CALIBRATED_TECHNICAL_FEATURE_ORDER),
         "is_calibrated": row.is_calibrated,
         "calibration_reason": row.calibration_reason,
         "total_observations": row.total_observations,

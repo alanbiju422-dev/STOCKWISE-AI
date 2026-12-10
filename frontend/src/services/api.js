@@ -6,10 +6,11 @@
  * - Cloud deployment (Vercel): set VITE_API_BASE_URL to your Render backend origin
  *   (e.g. https://stockwise-ai-backend.onrender.com).
  *
- * Cold-start & resilience handling:
- * - Render Free Web Services sleep after ~15 minutes of inactivity and may take 30-60s to wake.
- * - Uses a 65s timeout with slow-request notifications (>4s) so the UI shows a calm wake-up state
- *   instead of treating a sleeping backend as a permanent failure.
+ * Security & Access Control:
+ * - Controlled demo tokens are stored ONLY in sessionStorage (`stockwise_demo_token`), never localStorage,
+ *   never in URLs, and never logged.
+ * - Automatically attaches `X-Stockwise-Token` header on all API requests and authenticated file downloads.
+ * - Surfaces explicit 401 / 403 authentication errors and notifies the UI unlock modal.
  */
 
 const RAW_BASE = (import.meta.env.VITE_API_BASE_URL || '')
@@ -20,6 +21,7 @@ const RAW_BASE = (import.meta.env.VITE_API_BASE_URL || '')
 const API_PREFIX = RAW_BASE ? `${RAW_BASE}/api` : '/api';
 const DEFAULT_TIMEOUT_MS = 65000;
 const SLOW_REQUEST_THRESHOLD_MS = 4000;
+export const DEMO_TOKEN_STORAGE_KEY = 'stockwise_demo_token';
 
 export const API_CONFIG = {
   apiPrefix: API_PREFIX,
@@ -27,7 +29,46 @@ export const API_CONFIG = {
   isDev: Boolean(import.meta.env.DEV),
 };
 
-// Lightweight pub/sub so the layout and loading components can indicate Render cold starts
+// Session-scoped controlled demo token helpers (never stored in localStorage or URLs)
+export function getDemoToken() {
+  try {
+    return (typeof window !== 'undefined' && window.sessionStorage?.getItem(DEMO_TOKEN_STORAGE_KEY)) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function hasDemoToken() {
+  return Boolean(getDemoToken().trim());
+}
+
+export function setDemoToken(token) {
+  const cleaned = String(token || '').trim();
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      if (cleaned) {
+        window.sessionStorage.setItem(DEMO_TOKEN_STORAGE_KEY, cleaned);
+      } else {
+        window.sessionStorage.removeItem(DEMO_TOKEN_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage restriction errors gracefully
+  }
+  emitAuthState({
+    hasToken: Boolean(cleaned),
+    authErrorStatus: null,
+    authErrorMessage: null,
+    promptOpen: false,
+    authVersion: authState.authVersion + 1,
+  });
+}
+
+export function clearDemoToken() {
+  setDemoToken('');
+}
+
+// Lightweight pub/sub for backend connection / Render cold starts
 const listeners = new Set();
 let slowPendingCount = 0;
 let connectionState = {
@@ -59,28 +100,82 @@ export function getBackendConnectionState() {
   return connectionState;
 }
 
-function buildApiError(message, { code, status = null, payload = null, isBackendConnectionError = false, isTimeout = false }) {
+// Lightweight pub/sub for controlled demo token authentication & 401/403 prompts
+const authListeners = new Set();
+let authState = {
+  hasToken: hasDemoToken(),
+  promptOpen: false,
+  authErrorStatus: null,
+  authErrorMessage: null,
+  authVersion: 0,
+};
+
+function emitAuthState(nextPatch) {
+  authState = { ...authState, hasToken: hasDemoToken(), ...nextPatch };
+  authListeners.forEach((fn) => {
+    try {
+      fn(authState);
+    } catch {
+      // Ignore listener errors
+    }
+  });
+}
+
+export function subscribeAuthState(listener) {
+  authListeners.add(listener);
+  listener({ ...authState, hasToken: hasDemoToken() });
+  return () => {
+    authListeners.delete(listener);
+  };
+}
+
+export function openAuthTokenPrompt(message = null, status = null) {
+  emitAuthState({
+    promptOpen: true,
+    authErrorStatus: status ?? authState.authErrorStatus,
+    authErrorMessage: message ?? authState.authErrorMessage,
+  });
+}
+
+export function closeAuthTokenPrompt() {
+  emitAuthState({
+    promptOpen: false,
+  });
+}
+
+function buildApiError(
+  message,
+  {
+    code,
+    status = null,
+    payload = null,
+    isBackendConnectionError = false,
+    isTimeout = false,
+    isAuthError = false,
+  }
+) {
   const err = new Error(message);
   err.code = code;
   err.status = status;
   err.payload = payload;
   err.isBackendConnectionError = isBackendConnectionError;
   err.isTimeout = isTimeout;
+  err.isAuthError = isAuthError;
   return err;
 }
 
 async function request(path, options = {}) {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, headers = {}, ...fetchOptions } = options;
+  const {
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    headers = {},
+    skipAuthEvent = false,
+    rawResponse = false,
+    ...fetchOptions
+  } = options;
   const url = `${API_PREFIX}${path}`;
   const controller = new AbortController();
 
-  // Attach optional controlled demo token when user configured one in sessionStorage (never hardcoded)
-  let demoToken = '';
-  try {
-    demoToken = (typeof window !== 'undefined' && window.sessionStorage?.getItem('stockwise_demo_token')) || '';
-  } catch {
-    demoToken = '';
-  }
+  const demoToken = getDemoToken();
 
   // Only attach Content-Type when sending a request body to avoid unnecessary CORS preflights on GET requests
   const requestHeaders = {
@@ -159,7 +254,13 @@ async function request(path, options = {}) {
 
   const contentType = response.headers.get('content-type') || '';
   let data = null;
-  if (contentType.includes('application/json')) {
+  if (!rawResponse && contentType.includes('application/json')) {
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+  } else if (!response.ok && contentType.includes('application/json')) {
     try {
       data = await response.json();
     } catch {
@@ -200,6 +301,21 @@ async function request(path, options = {}) {
           ? data.detail.map((d) => d.msg || JSON.stringify(d)).join('; ')
           : `Request failed with status ${response.status}`;
 
+    if (response.status === 401 || response.status === 403) {
+      if (!skipAuthEvent) {
+        emitAuthState({
+          authErrorStatus: response.status,
+          authErrorMessage: detail,
+        });
+      }
+      throw buildApiError(detail, {
+        code: response.status === 403 ? 'FORBIDDEN' : 'UNAUTHORIZED',
+        status: response.status,
+        payload: data,
+        isAuthError: true,
+      });
+    }
+
     throw buildApiError(detail, {
       code: 'API_ERROR',
       status: response.status,
@@ -215,11 +331,20 @@ async function request(path, options = {}) {
     lastErrorCode: null,
   });
 
-  return data;
+  return rawResponse ? response : data;
 }
 
 export const api = {
   getHealth: () => request('/health'),
+
+  verifyAccessToken: (candidateToken) => {
+    const cleaned = String(candidateToken || '').trim();
+    return request('/auth/verify', {
+      method: 'POST',
+      skipAuthEvent: true,
+      headers: cleaned ? { 'X-Stockwise-Token': cleaned } : {},
+    });
+  },
 
   getMarketOverview: (refresh = false) =>
     request(`/stocks/overview?refresh=${refresh ? 'true' : 'false'}`),
@@ -300,7 +425,7 @@ export const api = {
       method: 'POST',
     }),
 
-  runWalkForwardBacktest: (lookback = '2Y', refresh = false) =>
+  runWalkForwardBacktest: (lookback = '5Y', refresh = false) =>
     request(
       `/forecast/backtest?lookback=${encodeURIComponent(lookback)}&refresh=${refresh ? 'true' : 'false'}`,
       { method: 'POST' }
@@ -423,7 +548,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  // --- Reports (with Server PDF/MD Export), Research Memory, Daily Briefing & Jobs ---
+  // --- Reports (with Authenticated Server PDF/MD Export), Research Memory, Daily Briefing & Jobs ---
   generateReport: (symbol, refresh = false) =>
     request(`/reports/${encodeURIComponent(symbol)}?refresh=${refresh ? 'true' : 'false'}`, {
       method: 'POST',
@@ -439,6 +564,28 @@ export const api = {
 
   getReportExportUrl: (reportId, format = 'pdf') =>
     `${API_PREFIX}/reports/detail/${reportId}/export?format=${encodeURIComponent(format)}`,
+
+  downloadReportExport: async (reportId, format = 'pdf', fallbackFilename = null) => {
+    const response = await request(
+      `/reports/detail/${reportId}/export?format=${encodeURIComponent(format)}`,
+      { rawResponse: true }
+    );
+    const blob = await response.blob();
+    const disposition = response.headers.get('content-disposition') || '';
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    const filename = match?.[1] || fallbackFilename || `STOCKWISE-Report-${reportId}.${format}`;
+    if (typeof window !== 'undefined' && window.URL?.createObjectURL) {
+      const objectUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(objectUrl);
+    }
+    return { filename, size: blob.size };
+  },
 
   getResearchMemory: (symbol) => request(`/memory/${encodeURIComponent(symbol)}`),
 

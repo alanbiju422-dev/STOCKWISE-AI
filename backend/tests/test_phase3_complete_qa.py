@@ -547,13 +547,14 @@ def test_phase_h_rate_limit_demo_token_and_config_validation(client, monkeypatch
     )
     assert allowed.status_code == 201
 
-    # 3. Rate limiter returns 429 with Retry-After once bucket limit is exceeded
+    # 3. Rate limiter returns 429 with Retry-After once bucket limit is exceeded (authenticated in demo_token mode)
     rl_settings = Settings(rate_limit_enabled=True, rate_limit_expensive_per_minute=2)
     monkeypatch.setattr("app.utils.rate_limit.get_settings", lambda: rl_settings)
     reset_rate_limits()
-    r1 = client.post("/api/firewall/inspect", json={"content": "HDFC Bank deposit update awaiting verification."})
-    r2 = client.post("/api/firewall/inspect", json={"content": "Infosys margin outlook awaiting verification."})
-    r3 = client.post("/api/firewall/inspect", json={"content": "Reliance earnings preview awaiting verification."})
+    auth_hdr = {"X-Stockwise-Token": "super-secret-demo-token"}
+    r1 = client.post("/api/firewall/inspect", json={"content": "HDFC Bank deposit update awaiting verification."}, headers=auth_hdr)
+    r2 = client.post("/api/firewall/inspect", json={"content": "Infosys margin outlook awaiting verification."}, headers=auth_hdr)
+    r3 = client.post("/api/firewall/inspect", json={"content": "Reliance earnings preview awaiting verification."}, headers=auth_hdr)
     assert r1.status_code == 201
     assert r2.status_code == 201
     assert r3.status_code == 429

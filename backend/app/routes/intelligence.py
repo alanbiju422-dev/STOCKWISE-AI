@@ -28,9 +28,9 @@ from app.services.report_generator import (
     serialize_report,
 )
 from app.services.research_memory import get_research_memory_for_stock
-from app.utils.access_control import require_mutation_access
+from app.utils.access_control import require_mutation_access, require_workspace_access
 from app.utils.constants import SUPPORTED_STOCKS
-from app.utils.rate_limit import rate_limit_expensive
+from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
 from app.utils.security import validate_stock_symbol
 
 router = APIRouter(tags=["Reports, Memory, Briefing & Jobs"])
@@ -38,7 +38,11 @@ router = APIRouter(tags=["Reports, Memory, Briefing & Jobs"])
 
 # --- Feature 7: AI Research Reports ---
 
-@router.get("/reports", response_model=List[ResearchReportListItem])
+@router.get(
+    "/reports",
+    response_model=List[ResearchReportListItem],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_report_list(
     symbol: Optional[str] = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
@@ -51,7 +55,11 @@ def get_report_list(
     return [ResearchReportListItem(**item) for item in list_reports(db=db, symbol=normalized, limit=limit)]
 
 
-@router.get("/reports/detail/{report_id}", response_model=ResearchReportResponse)
+@router.get(
+    "/reports/detail/{report_id}",
+    response_model=ResearchReportResponse,
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_report_detail(
     report_id: int,
     db: Session = Depends(get_db),
@@ -63,7 +71,10 @@ def get_report_detail(
     return ResearchReportResponse(**serialize_report(row))
 
 
-@router.get("/reports/detail/{report_id}/export")
+@router.get(
+    "/reports/detail/{report_id}/export",
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def export_report_file(
     report_id: int,
     format: str = Query(default="pdf", description="Export format: pdf or md"),
@@ -98,7 +109,7 @@ def export_report_file(
     "/reports/{symbol}",
     response_model=ResearchReportResponse,
     status_code=201,
-    dependencies=[Depends(rate_limit_expensive)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
 def create_research_report(
     symbol: str,
@@ -118,7 +129,11 @@ def create_research_report(
 
 # --- Feature 8: AI Research Memory & Historical Comparison ---
 
-@router.get("/memory/{symbol}", response_model=ResearchMemoryResponse)
+@router.get(
+    "/memory/{symbol}",
+    response_model=ResearchMemoryResponse,
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_stock_memory(
     symbol: str,
     db: Session = Depends(get_db),
@@ -139,7 +154,7 @@ def get_stock_memory(
     "/briefing/generate",
     response_model=DailyBriefingResponse,
     status_code=201,
-    dependencies=[Depends(rate_limit_expensive)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
 def create_daily_briefing(
     refresh: bool = Query(default=False),
@@ -149,14 +164,22 @@ def create_daily_briefing(
     return DailyBriefingResponse(**generate_daily_briefing(db=db, force_refresh=refresh))
 
 
-@router.get("/briefing/latest", response_model=Optional[DailyBriefingResponse])
+@router.get(
+    "/briefing/latest",
+    response_model=Optional[DailyBriefingResponse],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def fetch_latest_briefing(db: Session = Depends(get_db)) -> Optional[DailyBriefingResponse]:
     """Return the most recent persisted Daily Market Briefing, or null if none has been generated yet."""
     res = get_latest_briefing(db=db)
     return DailyBriefingResponse(**res) if res else None
 
 
-@router.get("/briefing/history", response_model=List[DailyBriefingResponse])
+@router.get(
+    "/briefing/history",
+    response_model=List[DailyBriefingResponse],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def fetch_briefing_history(
     limit: int = Query(default=10, ge=1, le=50),
     db: Session = Depends(get_db),
@@ -176,14 +199,17 @@ def trigger_tracked_job(
     force: bool = Query(default=False, description="Allow overriding same-day duplicate prevention"),
     db: Session = Depends(get_db),
 ) -> Dict[str, object]:
-    """Execute a tracked job with same-day duplicate prevention and failure audit logging."""
+    """Execute a tracked job with same-day duplicate prevention, bounded retry, and failure audit logging."""
     try:
         return run_tracked_job(db=db, job_name=job_name, force=force)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.get("/jobs/history")
+@router.get(
+    "/jobs/history",
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_tracked_job_history(
     limit: int = Query(default=25, ge=1, le=100),
     db: Session = Depends(get_db),

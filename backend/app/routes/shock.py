@@ -16,14 +16,15 @@ from app.services.market_shock_simulator import (
     list_shock_events,
     run_market_shock_simulation,
 )
-from app.utils.rate_limit import rate_limit_expensive
+from app.utils.access_control import require_mutation_access, require_workspace_access
+from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
 
 router = APIRouter(prefix="/shock", tags=["Live Market Shock Simulator"])
 
 
 @router.get("/scenarios", response_model=List[MarketShockScenarioInfo])
 def get_shock_scenarios() -> List[MarketShockScenarioInfo]:
-    """Return predefined REAL_SHOCK, FAKE_SHOCK, and POISONED_DOCUMENT demonstration scenarios."""
+    """Return predefined REAL_SHOCK, FAKE_SHOCK, and POISONED_DOCUMENT demonstration scenarios (public)."""
     return [MarketShockScenarioInfo(**s) for s in list_predefined_scenarios()]
 
 
@@ -31,7 +32,7 @@ def get_shock_scenarios() -> List[MarketShockScenarioInfo]:
     "/simulate",
     response_model=MarketShockEventResponse,
     status_code=201,
-    dependencies=[Depends(rate_limit_expensive)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
 def simulate_market_shock(
     body: MarketShockRunRequest,
@@ -53,7 +54,11 @@ def simulate_market_shock(
     return MarketShockEventResponse(**res)
 
 
-@router.get("/history", response_model=List[MarketShockEventResponse])
+@router.get(
+    "/history",
+    response_model=List[MarketShockEventResponse],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_shock_history(
     limit: int = Query(default=25, ge=1, le=100),
     db: Session = Depends(get_db),

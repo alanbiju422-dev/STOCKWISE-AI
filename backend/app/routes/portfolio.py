@@ -28,12 +28,17 @@ from app.services.portfolio_service import (
     sell_holding,
     update_portfolio_limits,
 )
-from app.utils.access_control import require_mutation_access
+from app.utils.access_control import require_mutation_access, require_workspace_access
+from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
 
 router = APIRouter(prefix="/portfolio", tags=["Educational Paper Portfolio"])
 
 
-@router.get("", response_model=List[PaperPortfolioListItem])
+@router.get(
+    "",
+    response_model=List[PaperPortfolioListItem],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_all_portfolios(db: Session = Depends(get_db)) -> List[PaperPortfolioListItem]:
     """List educational paper portfolios (creates a default portfolio automatically if empty)."""
     return [PaperPortfolioListItem(**item) for item in list_portfolios(db)]
@@ -43,7 +48,7 @@ def get_all_portfolios(db: Session = Depends(get_db)) -> List[PaperPortfolioList
     "",
     response_model=PaperPortfolioDetailResponse,
     status_code=201,
-    dependencies=[Depends(require_mutation_access)],
+    dependencies=[Depends(rate_limit_default), Depends(require_mutation_access)],
 )
 def create_new_portfolio(
     body: PortfolioCreateRequest,
@@ -61,7 +66,11 @@ def create_new_portfolio(
     return PaperPortfolioDetailResponse(**res)
 
 
-@router.get("/{portfolio_id}", response_model=PaperPortfolioDetailResponse)
+@router.get(
+    "/{portfolio_id}",
+    response_model=PaperPortfolioDetailResponse,
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_single_portfolio(
     portfolio_id: int,
     db: Session = Depends(get_db),
@@ -76,7 +85,7 @@ def get_single_portfolio(
 @router.delete(
     "/{portfolio_id}",
     response_model=PortfolioDeleteResponse,
-    dependencies=[Depends(require_mutation_access)],
+    dependencies=[Depends(rate_limit_default), Depends(require_mutation_access)],
 )
 def delete_existing_portfolio(
     portfolio_id: int,
@@ -92,7 +101,7 @@ def delete_existing_portfolio(
 @router.put(
     "/{portfolio_id}/limits",
     response_model=PaperPortfolioDetailResponse,
-    dependencies=[Depends(require_mutation_access)],
+    dependencies=[Depends(rate_limit_default), Depends(require_mutation_access)],
 )
 def update_limits(
     portfolio_id: int,
@@ -116,7 +125,7 @@ def update_limits(
     "/{portfolio_id}/holdings",
     response_model=PaperPortfolioDetailResponse,
     status_code=201,
-    dependencies=[Depends(require_mutation_access)],
+    dependencies=[Depends(rate_limit_default), Depends(require_mutation_access)],
 )
 def add_portfolio_holding(
     portfolio_id: int,
@@ -143,7 +152,7 @@ def add_portfolio_holding(
 @router.post(
     "/{portfolio_id}/sell",
     response_model=PaperPortfolioDetailResponse,
-    dependencies=[Depends(require_mutation_access)],
+    dependencies=[Depends(rate_limit_default), Depends(require_mutation_access)],
 )
 def sell_portfolio_holding(
     portfolio_id: int,
@@ -172,7 +181,7 @@ def sell_portfolio_holding(
 @router.delete(
     "/{portfolio_id}/holdings/{holding_id}",
     response_model=PaperPortfolioDetailResponse,
-    dependencies=[Depends(require_mutation_access)],
+    dependencies=[Depends(rate_limit_default), Depends(require_mutation_access)],
 )
 def delete_portfolio_holding(
     portfolio_id: int,
@@ -189,7 +198,11 @@ def delete_portfolio_holding(
     return PaperPortfolioDetailResponse(**res)
 
 
-@router.post("/{portfolio_id}/stress-test", response_model=PortfolioStressTestResponse)
+@router.post(
+    "/{portfolio_id}/stress-test",
+    response_model=PortfolioStressTestResponse,
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
+)
 def execute_portfolio_stress_test(
     portfolio_id: int,
     body: PortfolioStressTestRequest,

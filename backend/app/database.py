@@ -177,10 +177,21 @@ def init_db(max_attempts: int = 5, retry_delay_seconds: float = 2.0) -> bool:
     )
 
     attempts = max(1, max_attempts)
+    active_settings = get_settings()
     for attempt in range(1, attempts + 1):
         try:
-            Base.metadata.create_all(bind=engine)
-            _ensure_backward_compatible_columns(engine)
+            if active_settings.should_auto_create_tables:
+                Base.metadata.create_all(bind=engine)
+                _ensure_backward_compatible_columns(engine)
+            else:
+                # Production relies on Alembic (`alembic upgrade head`); verify DB connectivity & table readiness
+                with engine.connect() as conn:
+                    conn.execute(text("SELECT 1"))
+                existing = set(inspect(engine).get_table_names())
+                if "paper_portfolios" not in existing:
+                    logger.warning(
+                        "Core tables not detected in production mode; ensure `alembic upgrade head` ran before startup."
+                    )
             _last_db_init_error = None
             logger.info("Database schema verified successfully using %s engine.", DATABASE_ENGINE)
             return True

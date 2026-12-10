@@ -22,13 +22,13 @@ Retail financial learners face unverified earnings leaks, guaranteed-return prom
 1. **Truthful Market Pipeline & Range-Isolated Cache:** Live NSE quotes, fundamentals, and historical OHLCV (`1D`–`5Y`) via `yfinance` stored per `(symbol, range_key)` in `market_history_cache` so ranges never overwrite each other.
 2. **Deterministic Research Desk:** `S = 0.35F + 0.25N + 0.40M` with proportional weight re-normalization for missing components (never substituting 0), integrating verified claims, accepted firewall events, verified passage sessions, and verified-source live news.
 3. **Multi-Agent Research Debate (`/debate`):** Bull Analyst, Bear Analyst, Risk Analyst, Round 2 Cross-Examination Rebuttals, and Chief Judge synthesis with `VerificationSession` integration, data-availability manifest, persisted sessions, and optional Gemini narrative refinement (`x-goog-api-key` header; deterministic fallback when unconfigured).
-4. **Four-Week Forecasting, Walk-Forward Backtesting & Honest Calibration (`/forecast`):** Deterministic 6-feature log-odds outperformance model vs. `^NSEI`, exact historical due-date closing price evaluation (handling NSE holidays cleanly without substituting live quotes), leakage-free chronological 20-trading-day walk-forward backtester with embargoed Platt Scaling and PAVA Isotonic Regression, preserving `Uncalibrated` unless out-of-sample Brier genuinely improves.
+4. **Four-Week Forecasting, Walk-Forward Backtesting & Aligned Calibration (`/forecast`):** Deterministic 4-feature causal technical outperformance model vs. `^NSEI` over a unified rolling **126-trading-day (~6M)** date-aligned window (`tech_v3_rolling126` shared identically between `backtest_engine.py` training and `forecast_engine.py` inference to eliminate train/serve skew), exact historical due-date closing price evaluation (handling NSE holidays cleanly without substituting live quotes), leakage-free chronological 20-trading-day walk-forward backtester with embargoed Platt Scaling and PAVA Isotonic Regression, schema compatibility guard, per-symbol/period OOS tables, and honest `Uncalibrated` fallback unless out-of-sample Brier strictly improves below `0.25`. Supplemental fundamentals and verified news are surfaced as transparent qualitative context without distorting calibrated technical logits.
 5. **Passage-Level Evidence Verification (`/verify`):** Claim extraction with deduplication, sentence-aligned passage chunking, word + character 3-gram TF-IDF cosine + normalized numeric + contradiction cue matching (explicitly labeled non-neural; similarity is never equated with factual proof), 5-class classification, and 0–100 quality rubric.
 6. **Information Firewall, Safe PDF Ingestion & SHA-256 Integrity (`/verify`):** Central `ACCEPT` / `REQUEST VERIFICATION` / `QUARANTINE` / `REJECT` gate, expanded prompt-injection detection, safe UTF-8 text (`<= 250 KB`) and PDF (`<= 2 MB`, `<= 30 pages` via `pypdf`) uploads with raw-byte SHA-256 integrity records, and filterable audit logs.
 7. **Live Market Shock Simulator (`/shock`):** Predefined (`REAL_SHOCK`, `FAKE_SHOCK`, `POISONED_DOCUMENT`) and custom shock tests executing live through the firewall and connecting accepted events directly into the Research Desk News (`N`) scoring pipeline with transparent before/after deltas and hydrated historical `firewall_details`.
-8. **Educational Paper Portfolio & Stress Testing (`/portfolio`):** Multi-portfolio management with safe confirmation deletion, BUY / partial SELL / full SELL / REMOVE transactions, unique `(portfolio_id, stock_symbol)` constraint, live/cached P&L, Beta vs. NIFTY 50, Sharpe ratio (6.5% p.a. indicative Rf with zero-volatility guard), 6M performance curve vs. NIFTY 50, configurable risk guardrails, and 5-scenario educational stress testing.
-9. **16-Section AI Research Reports (`/reports`):** Persisted dossiers covering all 16 sections (including Section 7 deterministic score breakdown) with consistent server-side **PDF export (`fpdf2`)**, **16-section Markdown (`.md`) export**, and browser print view.
-10. **Research Memory & Daily Market Briefing (`/memory`, `/briefing`):** Longitudinal score, debate, forecast, evidence, shock, and report memory with previous-vs-current deltas (including debate-only sessions), live-news-consistent Daily Briefings, and idempotent tracked job logs (`POST /api/jobs/run`) for manual or external-cron execution.
+8. **Educational Paper Portfolio & Stress Testing (`/portfolio`):** Multi-portfolio management with safe confirmation deletion, BUY / partial SELL / full SELL / REMOVE transactions with dedicated semantic badges, unique `(portfolio_id, stock_symbol)` constraint, live/cached P&L, Beta vs. NIFTY 50, Sharpe ratio (6.5% p.a. indicative Rf with zero-volatility guard), 6M performance curve vs. NIFTY 50, configurable risk guardrails, and 5-preset + target-stock/sector + custom per-holding educational stress testing.
+9. **16-Section AI Research Reports (`/reports`):** Persisted dossiers covering all 16 sections (including Section 7 deterministic score breakdown) with authenticated single-source server-side **PDF export (`fpdf2`)**, **16-section Markdown (`.md`) export**, and browser print view.
+10. **Research Memory, Daily Market Briefing & Tracked Jobs (`/memory`, `/briefing`):** Longitudinal score, debate, forecast, evidence, shock, and report memory with previous-vs-current deltas (including debate-only sessions), live-news-consistent Daily Briefings, and an interactive **Tracked Automation Jobs & Audit Log** panel (`POST /api/jobs/run`) with bounded retry and same-day duplicate prevention for manual or external-cron execution.
 
 ---
 
@@ -74,7 +74,7 @@ PostgreSQL (Render Free)   [SQLite retained automatically for local development]
 
 | Layer | Technologies |
 |---|---|
-| **Frontend** | React 18, Vite 5, React Router 6, Tailwind CSS 3, Recharts 2, Lucide React, Vitest + React Testing Library |
+| **Frontend** | React 18, Vite 5 (route code-split), React Router 7 (`^7.18.7`), Tailwind CSS 3, Recharts 2, Lucide React, Vitest + React Testing Library |
 | **Backend** | Python 3.11+, FastAPI, Uvicorn, Pydantic v2, Pydantic Settings |
 | **Database & Migrations** | SQLAlchemy 2.0, **Alembic**, **SQLite** (local dev, `PRAGMA foreign_keys=ON`), **PostgreSQL** (`psycopg2-binary`) |
 | **Market Data & Quant** | `yfinance`, `pandas`, `NumPy` (pure-NumPy Platt scaling & PAVA isotonic calibration) |
@@ -86,7 +86,7 @@ PostgreSQL (Render Free)   [SQLite retained automatically for local development]
 
 ## 4. Database Schema & Alembic Migrations (20 Tables)
 
-All schemas are managed via **Alembic** (`backend/alembic/versions/0001_stockwise_complete_schema.py`) supporting non-destructive upgrades on existing local SQLite databases and clean provisioning on PostgreSQL:
+All schemas are managed via **Alembic** (`0001_stockwise_complete_schema.py` -> `0002_legacy_fk_hardening.py` -> `0003_widen_verification_columns.py`) supporting non-destructive upgrades on existing local SQLite databases (including retroactive FK hardening with safe orphan cleanup and PostgreSQL-safe column widening) and PostgreSQL-compatible DDL:
 
 - **Core & Market Cache:** `evidence_claims`, `verification_history`, `research_history` *(with `risk_level`)*, `market_cache`, `market_history_cache` *(range-isolated `UNIQUE(symbol, range_key)`)*
 - **Multi-Agent Debate:** `research_sessions`, `agent_analyses`
@@ -142,8 +142,8 @@ Open **http://localhost:5173** (API Swagger Docs at **http://127.0.0.1:8000/docs
 | `CORS_ORIGINS`, `CORS_ORIGIN_REGEX` | Explicit comma-separated allowed frontend origins (no placeholders in production) |
 | `MARKET_CACHE_TTL_SECONDS`, `HISTORY_DB_CACHE_TTL_SECONDS` | Memory and DB range-isolated history cache TTLs |
 | `HTTP_TIMEOUT_SECONDS` | Outbound fetch timeout (default `8s`) |
-| `RATE_LIMIT_ENABLED`, `RATE_LIMIT_DEFAULT_PER_MINUTE`, `RATE_LIMIT_EXPENSIVE_PER_MINUTE` | Sliding-window API rate-limiting quotas |
-| `ACCESS_CONTROL_MODE`, `DEMO_ACCESS_TOKEN` | `open_local` for local dev; `demo_token` enforces `X-Stockwise-Token` / `Bearer` on mutating & job routes |
+| `RATE_LIMIT_ENABLED`, `RATE_LIMIT_DEFAULT_PER_MINUTE`, `RATE_LIMIT_EXPENSIVE_PER_MINUTE`, `RATE_LIMIT_AUTH_PER_MINUTE`, `TRUST_PROXY_HEADERS`, `TRUSTED_PROXY_IPS`, `TRUSTED_PROXY_HOPS` | Sliding-window API rate-limiting quotas & trusted reverse-proxy IP parsing (`TRUST_PROXY_HEADERS=false` locally by default; `true` with `TRUSTED_PROXY_HOPS=1` on Render) |
+| `ACCESS_CONTROL_MODE`, `DEMO_ACCESS_TOKEN` | `open_local` for local dev; `demo_token` enforces `X-Stockwise-Token` / `Bearer` via `POST /api/auth/verify` and session-scoped frontend token modal across all private workspace reads and all mutating routes |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Optional Gemini narrative refinement (passed via `x-goog-api-key` header) |
 | `NEWS_API_KEY` | Optional NewsAPI key (passed via `X-Api-Key` header; falls back to `defusedxml`-parsed Google News RSS) |
 
@@ -176,14 +176,16 @@ npm run build
 - **SSRF & DNS-Rebinding Mitigation:** Pre-hop redirect validation + IP-pinned `httpcore.SyncBackend` resolving and validating public IPs at TCP connect time (including RFC 6052 NAT64 and IPv4-mapped IPv6 unwrapping).
 - **Safe XML & PDF Parsing:** `defusedxml` with 1 MB feed cap for RSS; `pypdf` with `%PDF-` header check, 2 MB / 30-page caps, encryption/malformed rejection, and raw-byte SHA-256 logging.
 - **Header-Only API Credentials & Sanitized Errors:** Gemini (`x-goog-api-key`) and NewsAPI (`X-Api-Key`) keys are never placed in query strings; internal exceptions are logged server-side without returning raw `str(exc)` to clients.
-- **API Abuse & Controlled Demo Protection:** Per-IP sliding-window rate limiting (`429` + `Retry-After`) and optional `ACCESS_CONTROL_MODE=demo_token` guarding mutating portfolio, backtest, and job endpoints.
+- **API Abuse, Trusted Proxy Parsing & Controlled Demo Protection:** Bounded LRU in-memory sliding-window rate limiting (`429` + `Retry-After`) across verification, evidence-fetch, AI, backtest, stress-test, simulation, and auth routes (`RATE_LIMIT_AUTH_PER_MINUTE=10` on `/api/auth/verify`); `X-Forwarded-For` is ignored unless the socket peer matches `TRUSTED_PROXY_IPS` and only the rightmost `TRUSTED_PROXY_HOPS` valid canonical IP is accepted; defense-in-depth HTTP security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`); strict non-wildcard credentialed CORS; and `ACCESS_CONTROL_MODE=demo_token` isolating private workspace reads (`EvidenceClaim`, `FirewallDecision`, `VerificationSession`, and unauthenticated Gemini calls are excluded on unauthenticated `GET /api/research/{symbol}?persist=false`).
+- **Evidence Source Integrity:** Unreachable/redirected-to-untrusted external URLs, HTTP-200 soft-404 error pages, off-topic filings, and user-pasted `reference_passage` fallbacks are never assigned `PRIMARY_OFFICIAL`/`ESTABLISHED_MEDIA` trust or `VERIFIED` status.
 - **Frontend Safety & Accessibility:** `safeExternalUrl()` guards all external links against unsafe schemes; interactive tables and dialogs support keyboard navigation and ARIA semantics.
 
 ### Honest Limitations
 - **No Multi-User Authentication Yet:** `demo_token` mode protects a controlled single-workspace demo, not multi-tenant user accounts. Full public multi-user deployment requires OAuth/JWT user accounts and per-user data scoping.
+- **Process-Local Rate Limiting:** Rate-limit buckets are bounded in-memory per Python worker process; multi-worker deployments do not share rate-limit state across processes without adding a shared backend store such as Redis.
 - **Market Scope:** Focused on `RELIANCE.NS`, `HDFCBANK.NS`, `INFY.NS`, and `^NSEI` using public Yahoo Finance data (which may carry exchange delays).
 - **Verification & Prompt Injection:** Passage verification uses deterministic word + character 3-gram TF-IDF + lexical/numeric rules (non-neural) and does not fetch direct SEBI/NSE/BSE filing PDFs automatically. Rule-based prompt-injection detection lowers risk but cannot guarantee 100% immunity against novel attacks.
-- **Forecasting & Calibration:** Walk-forward backtesting evaluates price/risk technical features chronologically; live forecasts remain explicitly labeled `Uncalibrated` unless a persisted backtest validates out-of-sample Brier improvement.
+- **Forecasting & Calibration:** Walk-forward backtesting evaluates the same trailing 126-trading-day technical window chronologically; live forecasts remain explicitly labeled `Uncalibrated` unless a persisted backtest validates out-of-sample Brier improvement below `0.25`.
 - **Scheduling on Free Hosting:** Render Free Web Services sleep after ~15 minutes of inactivity; run `POST /api/jobs/run` manually or via an external cron trigger (e.g., GitHub Actions) rather than relying on an in-process timer.
 
 ---

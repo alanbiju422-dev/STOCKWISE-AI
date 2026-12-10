@@ -71,6 +71,8 @@ class CalibrationBacktestResponse(BaseModel):
     lookback_range: str
     horizon_trading_days: int
     calibration_method: str
+    feature_schema_version: str = "tech_v3_rolling126"
+    feature_order: List[str] = []
     is_calibrated: bool
     calibration_reason: str
     total_observations: int

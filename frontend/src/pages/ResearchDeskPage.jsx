@@ -65,7 +65,17 @@ export function ResearchDeskPage() {
     }
     setError(null);
     try {
-      const res = await api.getStockResearch(targetSymbol, { refresh: forceRefresh, persist: true });
+      let res;
+      try {
+        res = await api.getStockResearch(targetSymbol, { refresh: forceRefresh, persist: true });
+      } catch (persistErr) {
+        if (persistErr?.status === 401 || persistErr?.status === 403) {
+          // Allow public read-only deterministic calculation without persisting when locked in demo_token mode
+          res = await api.getStockResearch(targetSymbol, { refresh: forceRefresh, persist: false });
+        } else {
+          throw persistErr;
+        }
+      }
       setResearch(res);
       const log = await api.getResearchHistory(targetSymbol, 10).catch(() => []);
       setResearchLog(Array.isArray(log) ? log : []);

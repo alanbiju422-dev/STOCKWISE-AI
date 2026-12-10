@@ -18,6 +18,7 @@ and NEVER claims neural semantic NLI occurred.
 """
 
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timezone
 import json
 import math
@@ -34,6 +35,9 @@ from app.services.evidence_verifier import (
     _extract_numeric_tokens,
     _extract_tokens,
     _fetch_external_source,
+    _text_mentions_target_entity,
+    clear_last_fetch_final_url,
+    get_last_fetch_final_url,
 )
 from app.services.manipulation_detector import evaluate_manipulation_rules
 from app.utils.security import inspect_source_url, sanitize_untrusted_text
@@ -238,34 +242,49 @@ def _score_evidence_quality(
     contradicted_count: int,
     pub_date: Optional[str],
     has_source_text: bool,
+    independently_retrieved: bool = True,
+    url_fetch_failed: bool = False,
 ) -> Dict[str, Any]:
-    """Transparent 0–100 evidence quality rubric with explicit factor weights."""
-    # 1. Source Reliability (0–30)
-    reliability_map = {
-        "PRIMARY_OFFICIAL": 30.0,
-        "ESTABLISHED_MEDIA": 23.0,
-        "REFERENCE_PASSAGE": 15.0,
-        "UNVERIFIED_GENERAL": 10.0,
-        "SUSPICIOUS": 0.0,
-        "MISSING": 0.0,
-        "INVALID": 0.0,
-    }
-    source_reliability = reliability_map.get(trust_tier, 5.0)
+    """Transparent 0–100 evidence quality rubric with explicit factor weights.
 
-    # 2. Source Type (0–15)
-    source_type = 15.0 if trust_tier == "PRIMARY_OFFICIAL" else (11.0 if trust_tier == "ESTABLISHED_MEDIA" else (6.0 if has_source_text else 0.0))
+    Unretrieved external URLs and user-pasted reference passages must never be scored
+    as independently verified official or established-media evidence.
+    """
+    if not independently_retrieved:
+        source_reliability = 0.0
+        source_type = 0.0
+        passage_match = 0.0 if url_fetch_failed else (round(min(15.0, best_similarity * 25.0), 1) if has_source_text else 0.0)
+        corroboration_pts = 0.0
+        recency_pts = 0.0
+        contradiction_pts = 0.0 if (contradicted_count > 0 or not has_source_text or url_fetch_failed) else 5.0
+    else:
+        # 1. Source Reliability (0–30)
+        reliability_map = {
+            "PRIMARY_OFFICIAL": 30.0,
+            "ESTABLISHED_MEDIA": 23.0,
+            "REFERENCE_PASSAGE": 5.0,
+            "UNVERIFIED_GENERAL": 10.0,
+            "SUSPICIOUS": 0.0,
+            "MISSING": 0.0,
+            "INVALID": 0.0,
+            "UNREACHABLE_SOURCE": 0.0,
+        }
+        source_reliability = reliability_map.get(trust_tier, 5.0)
 
-    # 3. Passage Matching / Relevance (0–25)
-    passage_match = round(min(25.0, best_similarity * 45.0), 1) if has_source_text else 0.0
+        # 2. Source Type (0–15)
+        source_type = 15.0 if trust_tier == "PRIMARY_OFFICIAL" else (11.0 if trust_tier == "ESTABLISHED_MEDIA" else (6.0 if has_source_text else 0.0))
 
-    # 4. Corroboration Breadth (0–15)
-    corroboration_pts = round(min(15.0, corroborated_count * 7.5), 1)
+        # 3. Passage Matching / Relevance (0–25)
+        passage_match = round(min(25.0, best_similarity * 45.0), 1) if has_source_text else 0.0
 
-    # 5. Recency / Date Availability (0–10)
-    recency_pts = 10.0 if pub_date else (4.0 if has_source_text else 0.0)
+        # 4. Corroboration Breadth (0–15)
+        corroboration_pts = round(min(15.0, corroborated_count * 7.5), 1)
 
-    # 6. Absence of Contradiction (0–5)
-    contradiction_pts = 0.0 if contradicted_count > 0 else (5.0 if has_source_text else 0.0)
+        # 5. Recency / Date Availability (0–10)
+        recency_pts = 10.0 if pub_date else (4.0 if has_source_text else 0.0)
+
+        # 6. Absence of Contradiction (0–5)
+        contradiction_pts = 0.0 if contradicted_count > 0 else (5.0 if has_source_text else 0.0)
 
     total = round(
         source_reliability + source_type + passage_match + corroboration_pts + recency_pts + contradiction_pts,
@@ -314,7 +333,8 @@ def run_advanced_verification(
     resolved_symbol = _detect_related_symbol(cleaned_text, related_symbol)
 
     inspection = inspect_source_url(cleaned_url)
-    manip_flags = evaluate_manipulation_rules(cleaned_text, inspection)
+    effective_inspection = inspection
+    manip_flags = evaluate_manipulation_rules(cleaned_text, effective_inspection)
     high_manip = [f for f in manip_flags if f["severity"] == "high"]
 
     extracted = extract_factual_claims(cleaned_text)
@@ -322,34 +342,70 @@ def run_advanced_verification(
     source_title: Optional[str] = None
     source_body: Optional[str] = None
     fetch_error: Optional[str] = None
-    publisher = inspection.domain or "No source URL supplied"
-    trust_tier = inspection.trust_tier
+    publisher = (effective_inspection.domain or "No source URL supplied")[:250]
+    trust_tier = effective_inspection.trust_tier
 
     used_reference_passage = False
+    independently_retrieved = False
+    url_fetch_failed = False
+    is_predefined_demo = False
+
     if prefer_reference_passage and reference_passage and reference_passage.strip():
+        # Reserved strictly for internal curated offline demo presets (never exposed via API requests)
         source_body = sanitize_untrusted_text(reference_passage, max_length=8000)
-        source_title = f"Predefined Demo Reference Excerpt ({publisher})"
+        source_title = f"Predefined Demo Reference Excerpt ({publisher})"[:500]
         used_reference_passage = True
+        is_predefined_demo = True
+        independently_retrieved = True
     elif cleaned_url and inspection.is_valid and inspection.is_safe_to_fetch:
+        clear_last_fetch_final_url()
         ok, title, body, err = _fetch_external_source(inspection.normalized_url)
         if ok and body:
-            source_title = title
+            final_url = get_last_fetch_final_url()
+            if final_url and final_url != inspection.normalized_url:
+                effective_inspection = inspect_source_url(final_url)
+                manip_flags = evaluate_manipulation_rules(cleaned_text, effective_inspection)
+                high_manip = [f for f in manip_flags if f["severity"] == "high"]
+            source_title = title[:500] if title else None
             source_body = body
+            independently_retrieved = True
+            publisher = (effective_inspection.domain or publisher)[:250]
+            trust_tier = effective_inspection.trust_tier
         else:
-            fetch_error = err
+            fetch_error = err or "Unable to retrieve readable content from source URL."
+            url_fetch_failed = True
     elif cleaned_url and not inspection.is_safe_to_fetch:
         fetch_error = inspection.rejection_reason
+        url_fetch_failed = True
+    elif cleaned_url:
+        fetch_error = inspection.rejection_reason or "Invalid URL format."
+        url_fetch_failed = True
 
-    # Optional user-supplied comparison passage (e.g., pasted excerpt from an exchange filing)
+    # Optional user-supplied comparison passage (must NEVER inherit external URL official trust tier!)
     if not source_body and reference_passage and reference_passage.strip():
         source_body = sanitize_untrusted_text(reference_passage, max_length=8000)
         used_reference_passage = True
-        if not cleaned_url:
-            publisher = "User-Supplied Reference Passage (Unverified Source)"
+        independently_retrieved = False
+        if effective_inspection.trust_tier not in {"SUSPICIOUS", "INVALID"} and not effective_inspection.is_lookalike_spoof:
             trust_tier = "REFERENCE_PASSAGE"
+        if cleaned_url:
+            publisher = f"User-Supplied Passage (Source '{effective_inspection.domain or 'URL'}' Unreachable)"[:250]
+            source_title = f"User-Supplied Excerpt — External URL Not Retrieved ({fetch_error or 'Unreachable'})"[:500]
+        else:
+            publisher = "User-Supplied Reference Passage (Unverified Source)"
+            source_title = "User-Supplied Reference Excerpt (No Primary URL)"
+    elif not source_body and url_fetch_failed:
+        independently_retrieved = False
+        if effective_inspection.trust_tier not in {"SUSPICIOUS", "INVALID"} and not effective_inspection.is_lookalike_spoof:
+            trust_tier = "UNREACHABLE_SOURCE"
+        publisher = f"Unreachable Source ({effective_inspection.domain or 'Invalid URL'})"[:250]
+
+    if not independently_retrieved:
+        manip_flags = evaluate_manipulation_rules(cleaned_text, replace(effective_inspection, trust_tier=trust_tier))
+        high_manip = [f for f in manip_flags if f["severity"] == "high"]
 
     pub_date: Optional[str] = None
-    if source_body:
+    if source_body and independently_retrieved:
         date_match = DATE_EXTRACT_REGEX.search(source_body[:2500])
         if date_match:
             pub_date = date_match.group(1)
@@ -399,21 +455,56 @@ def run_advanced_verification(
         num_ratio = (len(num_matched) / len(c_nums)) if c_nums else 1.0
 
         contradiction_reason = _detect_directional_contradiction(c_text, best_passage)
+        entity_ok = _text_mentions_target_entity(c_text, f"{source_title or ''} {best_passage} {source_body or ''}", resolved_symbol)
 
         if contradiction_reason:
             c_status = ADV_STATUS_CONTRADICTED
             contradicted_count += 1
             c_expl = f"{contradiction_reason} (TF-IDF similarity {best_sim:.2f}, lexical overlap {int(overlap * 100)}%)."
-        elif trust_tier in {"SUSPICIOUS", "INVALID"} or inspection.is_lookalike_spoof:
+        elif used_reference_passage and not is_predefined_demo:
+            if c_nums and num_ratio == 0.0 and overlap >= 0.35:
+                c_status = ADV_STATUS_CONTRADICTED
+                contradicted_count += 1
+                c_expl = (
+                    f"Matched user-supplied passage discusses the topic (overlap {int(overlap * 100)}%) but none of the "
+                    f"claim's specific figures ({', '.join(c_nums)}) appear in the passage."
+                )
+            elif trust_tier in {"SUSPICIOUS", "INVALID"} or effective_inspection.is_lookalike_spoof:
+                c_status = ADV_STATUS_INSUFFICIENT
+                c_expl = (
+                    f"Source URL '{effective_inspection.domain or 'invalid'}' failed security/trust screening ({trust_tier}). "
+                    "User-supplied reference text cannot verify claims attached to suspicious or invalid domains."
+                )
+            elif url_fetch_failed:
+                c_status = ADV_STATUS_INSUFFICIENT
+                c_expl = (
+                    f"Source URL retrieval failed ({fetch_error or 'unreachable'}). User-supplied reference passages are never "
+                    "treated as independently verified official evidence when the cited URL cannot be retrieved."
+                )
+            else:
+                c_status = ADV_STATUS_HUMAN_REVIEW
+                c_expl = (
+                    f"Text aligns with user-supplied reference passage (TF-IDF {best_sim:.2f}), but no primary public URL "
+                    "was independently retrieved — marked NEEDS HUMAN REVIEW."
+                )
+        elif trust_tier in {"SUSPICIOUS", "INVALID"} or effective_inspection.is_lookalike_spoof:
             c_status = ADV_STATUS_HUMAN_REVIEW if best_sim >= 0.25 else ADV_STATUS_INSUFFICIENT
             c_expl = (
                 f"Source domain '{publisher}' failed trust screening ({trust_tier}). "
                 "Claims backed only by suspicious/lookalike domains cannot be marked verified."
             )
+        elif not entity_ok:
+            c_status = ADV_STATUS_INSUFFICIENT
+            c_expl = (
+                f"Retrieved document from '{publisher}' does not mention the target company named in this claim "
+                "(unrelated source content)."
+            )
         elif (
-            trust_tier in {"PRIMARY_OFFICIAL", "ESTABLISHED_MEDIA"}
+            independently_retrieved
+            and trust_tier in {"PRIMARY_OFFICIAL", "ESTABLISHED_MEDIA"}
             and not high_manip
-            and (best_sim >= 0.30 or overlap >= 0.50)
+            and best_sim >= 0.25
+            and overlap >= 0.45
             and num_ratio >= 0.5
         ):
             c_status = ADV_STATUS_VERIFIED
@@ -422,19 +513,13 @@ def run_advanced_verification(
                 f"Corroborated by matched passage from {trust_tier.replace('_', ' ').lower()} source '{publisher}' "
                 f"(TF-IDF similarity {best_sim:.2f}, overlap {int(overlap * 100)}%, numeric match {int(num_ratio * 100)}%)."
             )
-        elif (best_sim >= 0.18 or overlap >= 0.30) and trust_tier in {"PRIMARY_OFFICIAL", "ESTABLISHED_MEDIA", "REFERENCE_PASSAGE"}:
+        elif independently_retrieved and (best_sim >= 0.18 and overlap >= 0.30) and trust_tier in {"PRIMARY_OFFICIAL", "ESTABLISHED_MEDIA"}:
             if c_nums and num_ratio == 0.0 and overlap >= 0.35:
                 c_status = ADV_STATUS_CONTRADICTED
                 contradicted_count += 1
                 c_expl = (
                     f"Matched passage discusses the topic (overlap {int(overlap * 100)}%) but none of the claim's "
                     f"specific figures ({', '.join(c_nums)}) appear in the passage."
-                )
-            elif used_reference_passage and not cleaned_url:
-                c_status = ADV_STATUS_HUMAN_REVIEW
-                c_expl = (
-                    f"Text matches user-supplied reference passage (TF-IDF {best_sim:.2f}), but no primary public URL "
-                    "was provided — marked NEEDS HUMAN REVIEW."
                 )
             else:
                 c_status = ADV_STATUS_PARTIALLY_VERIFIED
@@ -443,7 +528,7 @@ def run_advanced_verification(
                     f"Partial passage alignment from '{publisher}' (TF-IDF {best_sim:.2f}, overlap {int(overlap * 100)}%, "
                     f"numeric match {int(num_ratio * 100)}%). Review full document for complete confirmation."
                 )
-        elif best_sim >= 0.18 or overlap >= 0.30:
+        elif best_sim >= 0.22 and overlap >= 0.35:
             c_status = ADV_STATUS_HUMAN_REVIEW
             c_expl = (
                 f"Passage matched on unclassified domain '{publisher}' (TF-IDF {best_sim:.2f}); "
@@ -452,7 +537,7 @@ def run_advanced_verification(
         else:
             c_status = ADV_STATUS_INSUFFICIENT
             c_expl = (
-                f"Retrieved text from '{publisher}' showed low similarity to this claim "
+                f"Retrieved text from '{publisher}' showed insufficient lexical/topic alignment to this claim "
                 f"(TF-IDF {best_sim:.2f}, overlap {int(overlap * 100)}%)."
             )
 
@@ -501,6 +586,8 @@ def run_advanced_verification(
         contradicted_count=contradicted_count,
         pub_date=pub_date,
         has_source_text=bool(passages),
+        independently_retrieved=independently_retrieved,
+        url_fetch_failed=url_fetch_failed,
     )
 
     summary_explanation = (
@@ -508,7 +595,7 @@ def run_advanced_verification(
         f"{len(passages)} source passage(s) using {MATCHING_METHOD_LABEL}. "
         f"Overall classification: {overall_status} (Evidence Quality {quality['total_score']}/100 — {quality['grade']})."
     )
-    if fetch_error and not passages:
+    if fetch_error:
         summary_explanation += f" Source retrieval note: {fetch_error}"
 
     if persist:
@@ -531,7 +618,11 @@ def run_advanced_verification(
         db.add(row)
         db.commit()
         db.refresh(row)
-        return serialize_verification_session(row)
+        serialized = serialize_verification_session(row)
+        serialized["independently_retrieved"] = independently_retrieved
+        serialized["url_fetch_failed"] = url_fetch_failed
+        serialized["effective_trust_tier"] = trust_tier
+        return serialized
 
     return {
         "id": 0,
@@ -548,6 +639,9 @@ def run_advanced_verification(
         "passages": cited_passages,
         "summary_explanation": summary_explanation,
         "created_at": now_iso,
+        "independently_retrieved": independently_retrieved,
+        "url_fetch_failed": url_fetch_failed,
+        "effective_trust_tier": trust_tier,
     }
 
 

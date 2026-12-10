@@ -4,11 +4,17 @@ import {
   Activity,
   BarChart3,
   Briefcase,
+  CheckCircle2,
   Clock,
+  Eye,
+  EyeOff,
   FileText,
   GitCompare,
   Info,
+  KeyRound,
   LayoutDashboard,
+  Loader2,
+  Lock,
   Menu,
   Moon,
   Newspaper,
@@ -19,10 +25,19 @@ import {
   Sun,
   Sunrise,
   Target,
+  Unlock,
   X,
   Zap,
 } from 'lucide-react';
-import { api, subscribeBackendConnection } from '../services/api';
+import {
+  api,
+  clearDemoToken,
+  closeAuthTokenPrompt,
+  openAuthTokenPrompt,
+  setDemoToken,
+  subscribeAuthState,
+  subscribeBackendConnection,
+} from '../services/api';
 import { SUPPORTED_STOCK_LIST } from '../utils/formatters';
 
 const NAV_GROUPS = [
@@ -67,7 +82,7 @@ const PAGE_META = {
   },
   '/briefing': {
     title: 'Daily AI Market Briefing',
-    subtitle: 'Source-attributed NIFTY 50, NSE movements, verified developments, and suspicious rumours',
+    subtitle: 'Source-attributed NIFTY 50, NSE movements, verified developments, suspicious rumours, and job runs',
   },
   '/research': {
     title: 'Stock Research Desk',
@@ -75,15 +90,15 @@ const PAGE_META = {
   },
   '/debate': {
     title: 'Multi-Agent Research Debate',
-    subtitle: 'Bull, Bear, Risk, and Chief Judge structured analysis grounded in verified evidence',
+    subtitle: 'Bull, Bear, Risk, Round 2 Rebuttal, and Chief Judge analysis grounded in verified evidence',
   },
   '/forecast': {
-    title: 'Forecast Centre & Accountability',
-    subtitle: 'Four-week NIFTY 50 outperformance estimates and post-horizon evaluation ledger',
+    title: 'Forecast Centre & Walk-Forward Calibration',
+    subtitle: 'Four-week NIFTY 50 outperformance estimates, leakage-free backtesting, and accountability ledger',
   },
   '/portfolio': {
-    title: 'Educational Paper Portfolio',
-    subtitle: 'Hypothetical NSE holdings, valuation, exposure breakdown, and configurable risk limits',
+    title: 'Educational Paper Portfolio & Stress Lab',
+    subtitle: 'Hypothetical NSE holdings, SELL flows, Beta/Sharpe analytics, guardrails, and stress testing',
   },
   '/news': {
     title: 'Market News & Research Feed',
@@ -91,7 +106,7 @@ const PAGE_META = {
   },
   '/verify': {
     title: 'Evidence Verification & Information Firewall',
-    subtitle: 'Passage-level claim matching, prompt-injection defense, SHA-256 integrity, and manipulation lab',
+    subtitle: 'Passage-level claim matching, prompt-injection defense, safe PDF ingestion, and SHA-256 integrity',
   },
   '/shock': {
     title: 'Live Market Shock Simulator',
@@ -99,15 +114,15 @@ const PAGE_META = {
   },
   '/memory': {
     title: 'AI Research Memory & Comparison',
-    subtitle: 'Timestamped longitudinal audit comparing previous vs. current conclusions and scores',
+    subtitle: 'Timestamped longitudinal audit comparing previous vs. current conclusions, forecasts, and evidence',
   },
   '/reports': {
     title: 'Structured Research Reports',
-    subtitle: '16-section research dossiers synthesized from debate, forecast, score, risk, and evidence',
+    subtitle: '16-section research dossiers with server-rendered PDF and Markdown exports',
   },
   '/about': {
     title: 'About STOCKWISE AI',
-    subtitle: 'Phase 2 architecture, scoring transparency, security firewall, and honest scope status',
+    subtitle: 'Architecture, scoring transparency, security controls, and honest scope boundaries',
   },
 };
 
@@ -117,12 +132,27 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
   const [health, setHealth] = useState(null);
   const [checkingHealth, setCheckingHealth] = useState(true);
   const [conn, setConn] = useState({ status: 'idle', isWakingUp: false });
+  const [authState, setAuthState] = useState({
+    hasToken: false,
+    promptOpen: false,
+    authErrorStatus: null,
+    authErrorMessage: null,
+    authVersion: 0,
+  });
+
+  // Token modal local state
+  const [tokenInput, setTokenInput] = useState('');
+  const [showToken, setShowToken] = useState(false);
+  const [verifyingToken, setVerifyingToken] = useState(false);
+  const [modalFeedback, setModalFeedback] = useState(null);
+
   const location = useLocation();
   const navigate = useNavigate();
 
   const meta = PAGE_META[location.pathname] || PAGE_META['/'];
 
   useEffect(() => subscribeBackendConnection(setConn), []);
+  useEffect(() => subscribeAuthState(setAuthState), []);
 
   const checkHealth = useCallback(async () => {
     setCheckingHealth(true);
@@ -148,6 +178,18 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
     }
   }, [conn.status, health, checkingHealth, checkHealth]);
 
+  // Close token dialog on Escape key
+  useEffect(() => {
+    if (!authState.promptOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        closeAuthTokenPrompt();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [authState.promptOpen]);
+
   const handleQuickStockSelect = (e) => {
     const sym = e.target.value;
     setSelectedQuickStock(sym);
@@ -157,9 +199,47 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
     }
   };
 
+  const handleOpenTokenModal = () => {
+    setModalFeedback(null);
+    setTokenInput('');
+    setShowToken(false);
+    openAuthTokenPrompt();
+  };
+
+  const handleVerifyAndSaveToken = async (e) => {
+    e.preventDefault();
+    const candidate = tokenInput.trim();
+    if (!candidate) {
+      setModalFeedback({ type: 'error', text: 'Please enter the controlled demo access token.' });
+      return;
+    }
+    setVerifyingToken(true);
+    setModalFeedback(null);
+    try {
+      await api.verifyAccessToken(candidate);
+      setDemoToken(candidate);
+      setTokenInput('');
+      setModalFeedback({ type: 'success', text: 'Access token verified and saved for this browser session.' });
+    } catch (err) {
+      setModalFeedback({
+        type: 'error',
+        text: err?.message || 'Token verification failed. Check the token and try again.',
+      });
+    } finally {
+      setVerifyingToken(false);
+    }
+  };
+
+  const handleClearToken = () => {
+    clearDemoToken();
+    setTokenInput('');
+    setModalFeedback({ type: 'info', text: 'Session access token cleared.' });
+  };
+
   const apiConnected = health?.status === 'ok';
   const apiDegraded = health?.status === 'degraded';
   const apiWaking = conn.isWakingUp || checkingHealth || health?.status === 'waking';
+  const tokenRequired = Boolean(health?.access_control?.token_required);
 
   const statusLabel = apiWaking
     ? 'Waking up'
@@ -194,6 +274,132 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
         />
       )}
 
+      {/* Controlled Demo Access Token Modal */}
+      {authState.promptOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="demo-token-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-emerald-400 dark:bg-emerald-500/15">
+                  <KeyRound className="h-4 w-4" />
+                </div>
+                <div>
+                  <h2 id="demo-token-dialog-title" className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Controlled Demo Access Token
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {tokenRequired
+                      ? 'Required by server for workspace reads & mutations'
+                      : 'Optional in open_local mode · Stored in sessionStorage only'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeAuthTokenPrompt}
+                aria-label="Close access token dialog"
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {authState.authErrorMessage && (
+              <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/70 p-2.5 text-xs text-indigo-900 dark:border-indigo-900/60 dark:bg-indigo-950/30 dark:text-indigo-200">
+                {authState.authErrorMessage}
+              </div>
+            )}
+
+            <form onSubmit={handleVerifyAndSaveToken} className="mt-4 space-y-3">
+              <div>
+                <label
+                  htmlFor="demo-access-token-input"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                >
+                  Access Token
+                </label>
+                <div className="relative mt-1">
+                  <input
+                    id="demo-access-token-input"
+                    type={showToken ? 'text' : 'password'}
+                    autoComplete="off"
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                    placeholder="Enter X-Stockwise-Token value..."
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-3 pr-10 font-mono text-xs text-slate-900 outline-none focus:border-accent-500 focus:ring-2 focus:ring-accent-500/20 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowToken((prev) => !prev)}
+                    aria-label={showToken ? 'Hide access token' : 'Show access token'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    {showToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  Verified directly against <code className="font-mono">POST /api/auth/verify</code>, persisted in
+                  tab-scoped <code className="font-mono">sessionStorage</code> so refreshes stay unlocked, and cleared
+                  automatically when the tab closes.
+                </p>
+              </div>
+
+              {modalFeedback && (
+                <div
+                  role="status"
+                  className={`rounded-lg border p-2.5 text-xs ${
+                    modalFeedback.type === 'error'
+                      ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-200'
+                      : modalFeedback.type === 'success'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  }`}
+                >
+                  {modalFeedback.text}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                {authState.hasToken ? (
+                  <button
+                    type="button"
+                    onClick={handleClearToken}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-300 dark:hover:bg-rose-950/30"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    Lock / Clear Token
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-slate-400">Session status: Locked</span>
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={closeAuthTokenPrompt}
+                    className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={verifyingToken}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                  >
+                    {verifyingToken ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                    {verifyingToken ? 'Verifying...' : 'Verify & Unlock'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Sidebar */}
       <aside
         className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 dark:border-slate-800 dark:bg-slate-950 lg:translate-x-0 ${
@@ -215,7 +421,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
                 STOCKWISE <span className="text-accent-600 dark:text-emerald-400">AI</span>
               </div>
               <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Phase 2 · NSE Intelligence
+                NSE Research &amp; Verification
               </div>
             </div>
           </button>
@@ -293,7 +499,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
             </div>
           </div>
           <p className="text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
-            Educational research & paper-trading only. Not investment advice.
+            Educational research &amp; paper-trading only. Not investment advice.
           </p>
         </div>
       </aside>
@@ -321,7 +527,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <div className="relative hidden sm:block">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                 <select
@@ -339,9 +545,40 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
                 </select>
               </div>
 
+              {/* Controlled Demo Access Token Button */}
+              <button
+                type="button"
+                onClick={handleOpenTokenModal}
+                title={
+                  authState.hasToken
+                    ? 'Demo access token active in this session'
+                    : tokenRequired
+                      ? 'Demo access token required to unlock workspace'
+                      : 'Configure controlled demo access token'
+                }
+                aria-label="Manage demo access token"
+                className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
+                  authState.hasToken
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300'
+                    : tokenRequired
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {authState.hasToken ? (
+                  <Unlock className="h-3.5 w-3.5" />
+                ) : (
+                  <Lock className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden md:inline">
+                  {authState.hasToken ? 'Unlocked' : tokenRequired ? 'Unlock Demo' : 'Access Token'}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={toggleTheme}
+                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
                 title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
               >
@@ -350,6 +587,27 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
             </div>
           </div>
         </header>
+
+        {tokenRequired && !authState.hasToken && (
+          <div className="no-print border-b border-indigo-200 bg-indigo-50/90 px-4 py-2 text-xs text-indigo-950 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-200 sm:px-6 lg:px-8">
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-2">
+                <KeyRound className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                <span>
+                  <strong>Controlled Demo Mode:</strong> Market overview and news are public; enter your session access
+                  token to view saved workspace data or run analyses.
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={handleOpenTokenModal}
+                className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              >
+                Enter Token
+              </button>
+            </div>
+          </div>
+        )}
 
         {conn.isWakingUp && (
           <div className="no-print border-b border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200 sm:px-6 lg:px-8">
@@ -363,7 +621,10 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
           </div>
         )}
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main
+          key={`auth-scope-${authState.authVersion}`}
+          className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8"
+        >
           {children}
         </main>
       </div>

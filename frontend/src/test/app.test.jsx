@@ -33,6 +33,7 @@ vi.mock('../services/api', () => ({
     getReportDetail: vi.fn(),
     generateReport: vi.fn(),
     getReportExportUrl: vi.fn((id, fmt) => `/api/reports/detail/${id}/export?format=${fmt}`),
+    downloadReportExport: vi.fn(),
     getResearchMemory: vi.fn(),
     getForecastAccountability: vi.fn(),
     getLatestCalibration: vi.fn(),
@@ -278,9 +279,14 @@ describe('ReportsPage (B3 Section 7 & Server PDF Export)', () => {
 
     await waitFor(() => expect(screen.getByText(/7\. Deterministic Research Score/i)).toBeInTheDocument());
     expect(screen.getByText(/Re-normalized without News/i)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Download PDF/i })).toHaveAttribute(
-      'href',
-      '/api/reports/detail/7/export?format=pdf'
+    api.downloadReportExport.mockResolvedValue({ filename: 'STOCKWISE-Report-RELIANCE.NS-7.pdf', size: 1024 });
+    fireEvent.click(screen.getByRole('button', { name: /Download PDF/i }));
+    await waitFor(() =>
+      expect(api.downloadReportExport).toHaveBeenCalledWith(7, 'pdf', 'STOCKWISE-Report-RELIANCE.NS-7.pdf')
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Download \.md/i }));
+    await waitFor(() =>
+      expect(api.downloadReportExport).toHaveBeenCalledWith(7, 'md', 'STOCKWISE-Report-RELIANCE.NS-7.md')
     );
   });
 });

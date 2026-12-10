@@ -35,6 +35,14 @@ services:
         value: "true"
       - key: RATE_LIMIT_EXPENSIVE_PER_MINUTE
         value: "25"
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: TRUSTED_PROXY_IPS
+        value: "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10"
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
+      - key: RATE_LIMIT_AUTH_PER_MINUTE
+        value: "10"
       - key: ACCESS_CONTROL_MODE
         value: demo_token
       - key: DEMO_ACCESS_TOKEN

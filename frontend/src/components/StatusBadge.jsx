@@ -2,13 +2,17 @@ import React from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
   CheckCircle2,
   Clock,
   FlaskConical,
   HelpCircle,
+  MinusCircle,
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
+  Trash2,
   WifiOff,
 } from 'lucide-react';
 
@@ -27,6 +31,41 @@ const STATUS_STYLES = {
     classes:
       'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70',
     icon: ShieldCheck,
+  },
+  SUCCESS: {
+    classes:
+      'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70',
+    icon: CheckCircle2,
+  },
+  SKIPPED_DUPLICATE: {
+    classes:
+      'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/70',
+    icon: Clock,
+  },
+  FAILED: {
+    classes:
+      'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800/70',
+    icon: AlertCircle,
+  },
+  BUY: {
+    classes:
+      'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70',
+    icon: ArrowUpRight,
+  },
+  SELL: {
+    classes:
+      'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/70',
+    icon: ArrowDownRight,
+  },
+  FULL_SELL: {
+    classes:
+      'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/70',
+    icon: MinusCircle,
+  },
+  REMOVE: {
+    classes:
+      'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+    icon: Trash2,
   },
   OUTPERFORM: {
     classes:

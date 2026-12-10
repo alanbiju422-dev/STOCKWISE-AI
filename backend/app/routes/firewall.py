@@ -26,8 +26,9 @@ from app.services.information_firewall import (
     list_document_integrity_records,
     list_firewall_decisions,
 )
+from app.utils.access_control import require_mutation_access, require_workspace_access
 from app.utils.constants import SUPPORTED_STOCKS
-from app.utils.rate_limit import rate_limit_expensive
+from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
 
 router = APIRouter(prefix="/firewall", tags=["Advanced Evidence & Information Firewall"])
 
@@ -77,7 +78,7 @@ class PdfDocumentInspectRequest(BaseModel):
     "/verify-passages",
     response_model=VerificationSessionResponse,
     status_code=201,
-    dependencies=[Depends(rate_limit_expensive)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
 def verify_passages(
     body: AdvancedVerifyRequest,
@@ -100,7 +101,11 @@ def verify_passages(
     return VerificationSessionResponse(**res)
 
 
-@router.get("/verification-sessions", response_model=List[VerificationSessionResponse])
+@router.get(
+    "/verification-sessions",
+    response_model=List[VerificationSessionResponse],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_verification_sessions(
     limit: int = Query(default=30, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -113,7 +118,7 @@ def get_verification_sessions(
     "/inspect",
     response_model=FirewallDecisionResponse,
     status_code=201,
-    dependencies=[Depends(rate_limit_expensive)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
 def inspect_via_firewall(
     body: FirewallCheckRequest,
@@ -141,7 +146,7 @@ def inspect_via_firewall(
     "/inspect-document",
     response_model=FirewallDecisionResponse,
     status_code=201,
-    dependencies=[Depends(rate_limit_expensive)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
 def inspect_uploaded_text_document(
     body: DocumentInspectRequest,
@@ -156,7 +161,7 @@ def inspect_uploaded_text_document(
     res = evaluate_firewall_submission(
         db=db,
         content=body.content,
-        title=f"Uploaded Document: {body.filename}",
+        title=f"Uploaded Document: {body.filename}"[:500],
         source_url=body.source_url,
         related_symbol=body.related_symbol,
         source_channel="DOCUMENT_UPLOAD",
@@ -170,7 +175,7 @@ def inspect_uploaded_text_document(
     "/inspect-pdf",
     response_model=FirewallDecisionResponse,
     status_code=201,
-    dependencies=[Depends(rate_limit_expensive)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_mutation_access)],
 )
 def inspect_uploaded_pdf_document(
     body: PdfDocumentInspectRequest,
@@ -201,7 +206,7 @@ def inspect_uploaded_pdf_document(
     res = evaluate_firewall_submission(
         db=db,
         content=extracted_text,
-        title=f"Uploaded PDF ({pages_read}p): {body.filename}",
+        title=f"Uploaded PDF ({pages_read}p): {body.filename}"[:500],
         source_url=body.source_url,
         related_symbol=body.related_symbol,
         source_channel="DOCUMENT_UPLOAD",
@@ -212,7 +217,11 @@ def inspect_uploaded_pdf_document(
     return FirewallDecisionResponse(**res)
 
 
-@router.get("/decisions", response_model=List[FirewallDecisionResponse])
+@router.get(
+    "/decisions",
+    response_model=List[FirewallDecisionResponse],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_firewall_decisions(
     action: Optional[str] = Query(
         default=None,
@@ -225,7 +234,11 @@ def get_firewall_decisions(
     return [FirewallDecisionResponse(**item) for item in list_firewall_decisions(db=db, action_filter=action, limit=limit)]
 
 
-@router.get("/documents", response_model=List[DocumentIntegrityResponse])
+@router.get(
+    "/documents",
+    response_model=List[DocumentIntegrityResponse],
+    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+)
 def get_document_integrity_records(
     limit: int = Query(default=30, ge=1, le=100),
     db: Session = Depends(get_db),
