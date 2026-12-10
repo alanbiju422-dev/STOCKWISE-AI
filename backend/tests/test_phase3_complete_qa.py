@@ -3,10 +3,12 @@
 import base64
 from datetime import datetime, timedelta, timezone
 import io
+import math
 
 from fpdf import FPDF
 import pandas as pd
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
@@ -14,18 +16,22 @@ from app.config import Settings
 from app.models.debate import ResearchSession
 from app.models.firewall import DocumentIntegrityRecord, VerificationSession
 from app.models.forecast import ForecastRecord
+from app.models.intelligence import JobRunLog
 from app.models.market_cache import MarketHistoryCache
 from app.models.portfolio import PaperPortfolio, PortfolioHolding
 from app.services import (
     backtest_engine,
     daily_briefing,
     forecast_engine,
+    job_runner,
     market_data,
     news_service,
     portfolio_service,
     research_engine,
 )
 from app.utils.rate_limit import reset_rate_limits
+from app.utils.security import inspect_source_url
+from app.schemas.portfolio import PortfolioStressTestRequest
 
 
 def _synthetic_history(symbol: str, n_days: int = 260, base: float = 1500.0, slope: float = 1.2, wave: float = 20.0):
@@ -598,3 +604,193 @@ def test_phase_i_server_pdf_md_export_and_idempotent_job_runner(client, monkeypa
     assert j3.status_code == 200 and j3.json()["status"] == "SUCCESS"
     hist = client.get("/api/jobs/history").json()
     assert len(hist) >= 2
+
+
+def test_job_runner_rolls_back_failed_transaction_before_retry(db_session, monkeypatch):
+    db_session.add(
+        JobRunLog(
+            job_name="daily_briefing",
+            run_key="preexisting-run-key",
+            status="FAILED",
+            summary="Seeded unique row",
+        )
+    )
+    db_session.commit()
+    session_active_during_attempts = []
+
+    def fail_once_with_unique_violation(db, force_refresh):
+        session_active_during_attempts.append(db.is_active)
+        if len(session_active_during_attempts) == 1:
+            db.add(
+                JobRunLog(
+                    job_name="daily_briefing",
+                    run_key="preexisting-run-key",
+                    status="FAILED",
+                    summary="Duplicate row forces a failed flush",
+                )
+            )
+            db.flush()
+        return {"id": 7, "briefing_date": "2026-12-10"}
+
+    monkeypatch.setattr(job_runner, "generate_daily_briefing", fail_once_with_unique_violation)
+    result = job_runner.run_tracked_job(db_session, "daily_briefing", max_attempts=2)
+
+    assert session_active_during_attempts == [True, True]
+    assert result["status"] == "SUCCESS"
+    assert "Succeeded on retry attempt 2/2" in result["summary"]
+
+
+def test_ssrf_rejects_carrier_grade_nat_address_space():
+    result = inspect_source_url("https://100.64.0.1/resource")
+    assert result.is_valid is True
+    assert result.is_safe_to_fetch is False
+    assert "cannot be fetched" in (result.rejection_reason or "").lower()
+
+
+def test_stress_test_rejects_non_finite_and_unsupported_custom_shocks(db_session, monkeypatch):
+    with pytest.raises(ValidationError):
+        PortfolioStressTestRequest(
+            scenario_key="custom",
+            custom_shocks_pct={"RELIANCE.NS": math.nan},
+        )
+
+    monkeypatch.setattr(
+        portfolio_service,
+        "get_portfolio_detail",
+        lambda db, portfolio_id: {
+            "id": portfolio_id,
+            "name": "Finite Input Test",
+            "holdings": [
+                {
+                    "stock_symbol": "RELIANCE.NS",
+                    "company_name": "Reliance Industries",
+                    "sector": "Energy and diversified",
+                    "weight_pct": 100.0,
+                    "market_value": 100.0,
+                    "cost_basis": 100.0,
+                }
+            ],
+            "risk_summary": {"total_market_value": 100.0},
+            "max_drawdown_threshold_pct": 15.0,
+        },
+    )
+    with pytest.raises(ValueError, match="finite number"):
+        portfolio_service.run_portfolio_stress_test(
+            db_session,
+            1,
+            scenario_key="custom",
+            custom_shocks_pct={"RELIANCE.NS": math.inf},
+        )
+    with pytest.raises(ValueError, match="not supported"):
+        portfolio_service.run_portfolio_stress_test(
+            db_session,
+            1,
+            scenario_key="custom",
+            custom_shocks_pct={"UNLISTED.NS": 10.0},
+        )
+
+
+def test_async_backtest_endpoint_deduplicates_and_tracks_status(client, monkeypatch):
+    from app.routes import forecast as forecast_route
+
+    submitted = []
+
+    def fake_submit(fn, lookback, refresh):
+        submitted.append((lookback, refresh))
+
+    monkeypatch.setattr(forecast_route._BACKTEST_EXECUTOR, "submit", fake_submit)
+    with forecast_route._BACKTEST_LOCK:
+        forecast_route._BACKTEST_STATE.update(
+            {
+                "status": "IDLE",
+                "lookback": None,
+                "started_at": None,
+                "completed_at": None,
+                "duration_ms": None,
+                "result_id": None,
+                "error": None,
+            }
+        )
+
+    r1 = client.post("/api/forecast/backtest/async?lookback=2Y")
+    assert r1.status_code == 202
+    assert r1.json()["status"] == "RUNNING"
+    assert r1.json()["deduplicated"] is False
+
+    # Second concurrent call while RUNNING must deduplicate without spawning a second run
+    r2 = client.post("/api/forecast/backtest/async?lookback=2Y")
+    assert r2.status_code == 202
+    assert r2.json()["deduplicated"] is True
+    assert len(submitted) == 1
+
+    st = client.get("/api/forecast/backtest/status")
+    assert st.status_code == 200
+    assert st.json()["status"] == "RUNNING"
+    assert st.json()["lookback"] == "2Y"
+
+    with forecast_route._BACKTEST_LOCK:
+        forecast_route._BACKTEST_STATE["status"] = "IDLE"
+
+
+def test_walk_forward_backtest_tracked_job_is_idempotent(db_session, monkeypatch):
+    calls = []
+
+    def fake_bt(db, lookback_range="5Y", force_refresh=False, persist=True):
+        calls.append(lookback_range)
+        return {"id": 42, "total_observations": 90, "is_calibrated": True}
+
+    monkeypatch.setattr(job_runner, "run_walk_forward_backtest_and_calibration", fake_bt)
+
+    first = job_runner.run_tracked_job(db_session, "walk_forward_backtest")
+    assert first["status"] == "SUCCESS"
+    assert "run #42" in first["summary"]
+
+    second = job_runner.run_tracked_job(db_session, "walk_forward_backtest")
+    assert second["status"] == "SKIPPED_DUPLICATE"
+    assert len(calls) == 1
+
+
+def test_get_all_supported_quotes_runs_concurrently_with_per_symbol_failure_isolation(db_session, monkeypatch):
+    import time
+
+    market_data._MEMORY_CACHE.clear()
+
+    def fake_extract(sym):
+        time.sleep(0.08)
+        if sym == "INFY.NS":
+            raise RuntimeError("Simulated upstream timeout for INFY.NS")
+        return {
+            "symbol": sym,
+            "company_name": sym,
+            "sector": "Test",
+            "current_price": 1500.0,
+            "previous_close": 1490.0,
+            "price_change": 10.0,
+            "percent_change": 0.67,
+            "day_high": 1510.0,
+            "day_low": 1485.0,
+            "volume": 100000,
+            "market_cap": 1000000000.0,
+            "week_52_high": 1600.0,
+            "week_52_low": 1200.0,
+            "data_status": "LIVE",
+            "is_cached": False,
+            "fetched_at": "2026-12-10T10:00:00+00:00",
+            "market_timestamp": "2026-12-10T10:00:00+00:00",
+            "source": "Yahoo Finance (yfinance)",
+            "note": "Mock live",
+            "error": None,
+        }
+
+    monkeypatch.setattr(market_data, "_extract_quote_from_yfinance", fake_extract)
+    t0 = time.perf_counter()
+    overview = market_data.get_all_supported_quotes(db=db_session, force_refresh=True)
+    elapsed = time.perf_counter() - t0
+
+    assert overview["benchmark"]["data_status"] == "LIVE"
+    statuses = {s["symbol"]: s["data_status"] for s in overview["stocks"]}
+    assert statuses["RELIANCE.NS"] == "LIVE"
+    assert statuses["HDFCBANK.NS"] == "LIVE"
+    assert statuses["INFY.NS"] == "UNAVAILABLE"
+    # 4 symbols x 80ms sequentially would be >= 320ms; bounded concurrency completes well under 250ms
+    assert elapsed < 0.28

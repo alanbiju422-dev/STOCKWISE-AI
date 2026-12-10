@@ -476,7 +476,7 @@ def verify_and_store_claim(
                 explanation = (
                     f"Supporting evidence was retrieved from recognized {effective_inspection.trust_tier.replace('_', ' ').lower()} "
                     f"domain '{effective_inspection.domain}' with {int(overlap * 100)}% key-term corroboration and no high-severity "
-                    "manipulation flags. (Phase 1 automated check; review primary filing for complete context.)"
+                    "manipulation flags. (Automated verification check; review primary filing for complete context.)"
                 )
             else:
                 status = STATUS_NEEDS_VERIFICATION

@@ -1,8 +1,9 @@
 import React, { Suspense, lazy } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useTheme } from './hooks/useTheme';
 import { DashboardLayout } from './layouts/DashboardLayout';
 import { LoadingPanel } from './components/StateFeedback';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
 const ResearchDeskPage = lazy(() =>
@@ -27,26 +28,29 @@ const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default:
 
 export default function App() {
   const { theme, toggleTheme } = useTheme();
+  const location = useLocation();
 
   return (
     <DashboardLayout theme={theme} toggleTheme={toggleTheme}>
-      <Suspense fallback={<LoadingPanel message="Loading STOCKWISE AI workspace module..." />}>
-        <Routes>
-          <Route path="/" element={<OverviewPage />} />
-          <Route path="/briefing" element={<DailyBriefingPage />} />
-          <Route path="/research" element={<ResearchDeskPage />} />
-          <Route path="/debate" element={<DebatePage />} />
-          <Route path="/forecast" element={<ForecastPage />} />
-          <Route path="/portfolio" element={<PortfolioPage />} />
-          <Route path="/news" element={<MarketNewsPage />} />
-          <Route path="/verify" element={<EvidenceVerificationPage />} />
-          <Route path="/shock" element={<MarketShockPage />} />
-          <Route path="/memory" element={<ResearchMemoryPage />} />
-          <Route path="/reports" element={<ReportsPage />} />
-          <Route path="/about" element={<AboutPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </Suspense>
+      <ErrorBoundary key={location.pathname}>
+        <Suspense fallback={<LoadingPanel message="Loading STOCKWISE AI workspace module..." />}>
+          <Routes>
+            <Route path="/" element={<OverviewPage />} />
+            <Route path="/briefing" element={<DailyBriefingPage />} />
+            <Route path="/research" element={<ResearchDeskPage />} />
+            <Route path="/debate" element={<DebatePage />} />
+            <Route path="/forecast" element={<ForecastPage />} />
+            <Route path="/portfolio" element={<PortfolioPage />} />
+            <Route path="/news" element={<MarketNewsPage />} />
+            <Route path="/verify" element={<EvidenceVerificationPage />} />
+            <Route path="/shock" element={<MarketShockPage />} />
+            <Route path="/memory" element={<ResearchMemoryPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/about" element={<AboutPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
     </DashboardLayout>
   );
 }

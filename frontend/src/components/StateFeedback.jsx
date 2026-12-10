@@ -46,22 +46,22 @@ export function ErrorPanel({ title = 'Unable to retrieve data', message, error =
   const isBackendUnreachable = errorCode === 'BACKEND_UNREACHABLE';
 
   const containerStyle = isAuthError
-    ? 'border-indigo-200/90 bg-indigo-50/50 dark:border-indigo-900/60 dark:bg-indigo-950/25'
+    ? 'border-slate-300 bg-slate-50/90 dark:border-[#2E3440] dark:bg-[#191D24]'
     : isColdStartOrTimeout
       ? 'border-amber-200/90 bg-amber-50/50 dark:border-amber-900/60 dark:bg-amber-950/20'
-      : 'border-rose-200/80 bg-rose-50/40 dark:border-rose-900/60 dark:bg-rose-950/20';
+      : 'border-red-200/90 bg-red-50/50 dark:border-red-900/60 dark:bg-red-950/25';
 
   const headingStyle = isAuthError
-    ? 'text-indigo-950 dark:text-indigo-200'
+    ? 'text-slate-900 dark:text-white'
     : isColdStartOrTimeout
       ? 'text-amber-950 dark:text-amber-200'
-      : 'text-rose-900 dark:text-rose-200';
+      : 'text-red-900 dark:text-red-200';
 
   const bodyStyle = isAuthError
-    ? 'text-indigo-900/90 dark:text-indigo-300/90'
+    ? 'text-slate-700 dark:text-slate-300'
     : isColdStartOrTimeout
       ? 'text-amber-900/90 dark:text-amber-300/90'
-      : 'text-rose-800/90 dark:text-rose-300/90';
+      : 'text-red-800/90 dark:text-red-300/90';
 
   const badgeText = isAuthError
     ? error?.status === 403
@@ -81,10 +81,10 @@ export function ErrorPanel({ title = 'Unable to retrieve data', message, error =
         ? ServerOff
         : AlertTriangle;
   const iconColor = isAuthError
-    ? 'text-indigo-600 dark:text-indigo-400'
+    ? 'text-slate-700 dark:text-emerald-400'
     : isColdStartOrTimeout
       ? 'text-amber-600 dark:text-amber-400'
-      : 'text-rose-600 dark:text-rose-400';
+      : 'text-red-600 dark:text-red-400';
 
   return (
     <div role="alert" className={`panel px-6 py-7 ${containerStyle}`}>
@@ -117,7 +117,7 @@ export function ErrorPanel({ title = 'Unable to retrieve data', message, error =
             <button
               type="button"
               onClick={() => openAuthTokenPrompt(resolvedMessage, error?.status || 401)}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-accent-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-accent-700 dark:bg-emerald-600 dark:hover:bg-emerald-500"
             >
               <KeyRound className="h-3.5 w-3.5" />
               Enter Demo Token

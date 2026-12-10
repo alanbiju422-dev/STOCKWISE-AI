@@ -1,4 +1,21 @@
-# Python bytecode, packaging, and test caches
+# ==============================================================================
+# STOCKWISE AI — .gitignore
+# ==============================================================================
+
+# --- Frontend (Node, Vite, ESLint, Coverage, Vercel) ---
+node_modules/
+dist/
+build/
+.vite/
+.vercel/
+.eslintcache
+coverage/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Backend (Python, Virtual Environments, Caches) ---
 __pycache__/
 *.py[cod]
 *$py.class
@@ -6,20 +23,19 @@ __pycache__/
 .Python
 *.egg-info/
 *.egg
-build/
-dist/
-.pytest_cache/
-.coverage
-htmlcov/
-
-# Virtual environments
 .venv/
 venv/
 env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
-# Environment variables, private keys, and secrets
+# --- Environment Variables, API Keys & Secrets ---
 .env
 .env.*
+!.env.example
 !**/.env.example
 *.pem
 *.key
@@ -28,7 +44,7 @@ env/
 *.secret
 secrets.*
 
-# Local SQLite databases, WAL/journal files, and backups
+# --- Local SQLite Databases, WAL/Journal Files & Backups ---
 *.db
 *.db-journal
 *.db-wal
@@ -45,23 +61,19 @@ secrets.*
 *.sql.bak
 backend/data/
 
-# Node, Vite, and Vercel local artifacts
-node_modules/
-.vite/
-.vercel/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
+# --- Generated Reports, Logs & Temporary Artifacts ---
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+STOCKWISE_*AUDIT*.md
+STOCKWISE_*AUDIT*.json
 
-# Editor and operating system temporary files
+# --- IDE & Operating System Files ---
+.idea/
+.vscode/
 .DS_Store
 Thumbs.db
 Desktop.ini
-.idea/
-.vscode/
-*.swp
-*.swo
-*.bak
-*.tmp
-*~

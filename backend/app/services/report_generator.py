@@ -47,9 +47,18 @@ def generate_structured_research_report(
     company = str(meta["company_name"])
 
     research = run_stock_research(symbol=symbol, db=db, force_refresh=force_refresh, persist_history=True)
-    history_6m = get_stock_history(symbol, range_key="6M", db=db, force_refresh=force_refresh)
-    debate = run_multi_agent_debate(db=db, symbol=symbol, force_refresh=False)
-    forecast = generate_four_week_forecast(db=db, symbol=symbol, force_refresh=False, persist=True)
+    # Reuse the 6M history already refreshed and cached by run_stock_research instead of re-fetching upstream
+    history_6m = get_stock_history(symbol, range_key="6M", db=db, force_refresh=False)
+    debate = run_multi_agent_debate(db=db, symbol=symbol, force_refresh=False, research_payload=research)
+    forecast = generate_four_week_forecast(
+        db=db,
+        symbol=symbol,
+        force_refresh=False,
+        persist=True,
+        prefetched_quote=research.get("quote"),
+        prefetched_fundamentals=research.get("fundamentals"),
+        prefetched_stock_history=history_6m,
+    )
 
     # Gather actual stored supporting vs contradictory/quarantined evidence
     claims = (

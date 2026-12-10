@@ -180,7 +180,7 @@ export function ForecastPage() {
                 <h2 className="text-base font-semibold text-slate-900 dark:text-white">
                   {activeForecast.company_name} ({activeForecast.stock_symbol}) vs {activeForecast.benchmark_symbol}
                 </h2>
-                <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-[#2E3440] dark:bg-[#1C212B] dark:text-slate-300">
                   <FlaskConical className="h-3 w-3" />
                   {activeForecast.estimate_label}
                 </span>
@@ -467,7 +467,7 @@ export function ForecastPage() {
       <section className="panel">
         <div className="panel-header flex-wrap gap-3">
           <div className="flex items-center gap-2">
-            <FlaskConical className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+            <FlaskConical className="h-4 w-4 text-accent-600 dark:text-emerald-400" />
             <div>
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
                 Walk-Forward Historical Backtest & Probability Calibration (Leakage-Free)

@@ -7,6 +7,7 @@ Data integrity rules:
 - If upstream Yahoo Finance fails and no real cached snapshot exists, return UNAVAILABLE.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 import logging
@@ -15,7 +16,6 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-import pandas as pd
 from sqlalchemy.orm import Session
 import yfinance as yf
 
@@ -357,16 +357,86 @@ def get_stock_quote(symbol: str, db: Optional[Session] = None, force_refresh: bo
         }
 
 
-def get_all_supported_quotes(db: Optional[Session] = None, force_refresh: bool = False) -> Dict[str, Any]:
-    """Return benchmark overview plus quotes for all three Phase 1 supported stocks."""
-    benchmark = get_stock_quote(BENCHMARK_INDEX["symbol"], db=db, force_refresh=force_refresh)
-    stocks = [
-        get_stock_quote(symbol, db=db, force_refresh=force_refresh)
-        for symbol in SUPPORTED_STOCKS.keys()
-    ]
+def _build_quote_fallback(symbol: str, db: Optional[Session]) -> Dict[str, Any]:
+    """Return previously stored real cached quote or explicit UNAVAILABLE without fabricating prices."""
+    meta = _build_metadata(symbol)
+    db_record = _load_db_cache(db, symbol)
+    if db_record and db_record.quote_json:
+        try:
+            cached_quote = json.loads(db_record.quote_json)
+            cached_quote["data_status"] = "CACHED"
+            cached_quote["is_cached"] = True
+            cached_quote["note"] = (
+                "Live market data fetch was temporarily unavailable. Showing previously retrieved cached market snapshot "
+                f"from {cached_quote.get('fetched_at', _utc_iso(db_record.fetched_at))}."
+            )
+            cached_quote["error"] = "Upstream market data provider temporarily unavailable."
+            return cached_quote
+        except Exception:
+            pass
+
     return {
-        "benchmark": benchmark,
-        "stocks": stocks,
+        **meta,
+        "current_price": None,
+        "previous_close": None,
+        "price_change": None,
+        "percent_change": None,
+        "day_high": None,
+        "day_low": None,
+        "volume": None,
+        "market_cap": None,
+        "week_52_high": None,
+        "week_52_low": None,
+        "data_status": "UNAVAILABLE",
+        "is_cached": False,
+        "fetched_at": _utc_iso(),
+        "market_timestamp": None,
+        "source": "Yahoo Finance (yfinance)",
+        "note": "Live market data is currently unavailable and no prior cached snapshot exists. No placeholder prices are generated.",
+        "error": "Upstream market data provider temporarily unavailable.",
+    }
+
+
+def get_all_supported_quotes(db: Optional[Session] = None, force_refresh: bool = False) -> Dict[str, Any]:
+    """Return benchmark overview plus quotes for all supported stocks using SQLAlchemy-safe bounded concurrency."""
+    bench_symbol = BENCHMARK_INDEX["symbol"]
+    stock_symbols = list(SUPPORTED_STOCKS.keys())
+    all_symbols = [bench_symbol, *stock_symbols]
+
+    resolved: Dict[str, Dict[str, Any]] = {}
+    to_fetch: List[str] = []
+    for sym in all_symbols:
+        if not force_refresh:
+            cached_mem = _get_memory_cache("quote", sym)
+            if cached_mem is not None:
+                resolved[sym] = cached_mem
+                continue
+        to_fetch.append(sym)
+
+    if to_fetch:
+        # Fetch independent upstream quotes concurrently (bounded to 4 workers); keep all DB writes on request thread.
+        fetched_raw: Dict[str, Optional[Dict[str, Any]]] = {}
+        with ThreadPoolExecutor(max_workers=min(4, len(to_fetch)), thread_name_prefix="stockwise-quote") as pool:
+            futures = {sym: pool.submit(_extract_quote_from_yfinance, sym) for sym in to_fetch}
+            for sym, fut in futures.items():
+                try:
+                    fetched_raw[sym] = fut.result(timeout=max(5.0, float(settings.http_timeout_seconds) + 2.0))
+                except Exception as exc:
+                    logger.warning("Concurrent live quote fetch failed for %s (%s)", sym, exc.__class__.__name__)
+                    fetched_raw[sym] = None
+
+        for sym in to_fetch:
+            quote = fetched_raw.get(sym)
+            if quote is not None:
+                _set_memory_cache("quote", sym, quote)
+                _persist_db_cache(db, sym, quote=quote)
+                resolved[sym] = quote
+            else:
+                resolved[sym] = _build_quote_fallback(sym, db)
+
+    return {
+        "benchmark": resolved[bench_symbol],
+        "stocks": [resolved[sym] for sym in stock_symbols],
         "retrieved_at": _utc_iso(),
     }
 

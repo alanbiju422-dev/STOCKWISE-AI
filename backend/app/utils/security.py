@@ -45,6 +45,7 @@ def _matches_domain_set(host: str, domain_set: set) -> bool:
 
 
 _NAT64_WELL_KNOWN_PREFIX = ipaddress.IPv6Network("64:ff9b::/96")
+_CGNAT_NETWORK = ipaddress.IPv4Network("100.64.0.0/10")
 
 
 def _is_ip_private_or_restricted(ip_str: str) -> bool:
@@ -61,6 +62,11 @@ def _is_ip_private_or_restricted(ip_str: str) -> bool:
             ip_obj = ip_obj.ipv4_mapped
         elif ip_obj in _NAT64_WELL_KNOWN_PREFIX:
             ip_obj = ipaddress.IPv4Address(int(ip_obj) & 0xFFFFFFFF)
+
+    # Python intentionally reports shared address space as neither private nor
+    # global. It is still non-routable from this service and must not be fetched.
+    if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NETWORK:
+        return True
 
     return (
         ip_obj.is_private

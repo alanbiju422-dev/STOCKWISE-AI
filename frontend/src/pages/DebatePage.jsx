@@ -32,8 +32,8 @@ function AgentColumnCard({ agent, accent }) {
             <Icon className={`h-4 w-4 ${accent.iconColor}`} />
             <div>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{agent.display_name}</h3>
-              <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                {agent.execution_mode === 'GEMINI_AI' ? 'Gemini AI Assisted' : 'Deterministic Fallback'}
+              <p className="font-mono text-[10px] text-slate-600 dark:text-slate-400">
+                {agent.execution_mode === 'GEMINI_AI' ? 'Gemini-Assisted Commentary' : 'Deterministic Analysis'}
               </p>
             </div>
           </div>
@@ -76,7 +76,7 @@ function AgentColumnCard({ agent, accent }) {
                       <span className="font-mono text-[10px] font-semibold text-accent-600 dark:text-emerald-400">
                         {ref.ref_id}
                       </span>
-                      <span className="font-mono text-[10px] text-slate-400">{ref.trust_status}</span>
+                      <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">{ref.trust_status}</span>
                     </div>
                     <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">{ref.summary}</p>
                   </div>
@@ -86,11 +86,11 @@ function AgentColumnCard({ agent, accent }) {
           )}
 
           {agent.extra?.rebuttal_round_2 && (
-            <div className="rounded-lg border border-indigo-200/80 bg-indigo-50/40 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/25">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+            <div className="rounded-lg border border-slate-300/90 bg-slate-50 p-3 dark:border-[#2E3440] dark:bg-[#191D24]">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
                 Round 2 Cross-Examination Rebuttal
               </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-indigo-950/90 dark:text-indigo-200/90">
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
                 {agent.extra.rebuttal_round_2}
               </p>
             </div>
@@ -203,6 +203,8 @@ export function DebatePage() {
                 key={s.symbol}
                 type="button"
                 onClick={() => setSymbol(s.symbol)}
+                aria-pressed={symbol === s.symbol}
+                aria-label={`Select ${s.symbol} for debate`}
                 className={`rounded-lg border px-3 py-2 font-mono text-xs font-semibold transition ${
                   symbol === s.symbol
                     ? 'border-slate-900 bg-slate-900 text-white dark:border-emerald-500/60 dark:bg-emerald-600/20 dark:text-emerald-200'
@@ -234,16 +236,16 @@ export function DebatePage() {
       {activeSession && (
         <div className="space-y-6">
           {/* Execution Mode Transparency Notice */}
-          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/60 p-4 text-xs text-indigo-950 dark:border-indigo-900/60 dark:bg-indigo-950/30 dark:text-indigo-200">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/90 px-4 py-3 text-xs text-slate-800 dark:border-[#242933] dark:bg-[#14171C] dark:text-slate-200">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold">
-                Execution Mode: {activeSession.execution_mode.replace(/_/g, ' ')}
+                Analysis Engine: {activeSession.execution_mode === 'GEMINI_AI' ? 'Deterministic Agents + Gemini Chief Judge' : 'Deterministic Evidence-Grounded Engine'}
               </span>
-              <span className="font-mono text-[11px] opacity-80">
+              <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
                 Session #{activeSession.id} · {formatTimestamp(activeSession.created_at)}
               </span>
             </div>
-            <p className="mt-1 opacity-90">{activeSession.execution_mode_notice}</p>
+            <p className="mt-1 text-slate-600 dark:text-slate-400">{activeSession.execution_mode_notice}</p>
           </div>
 
           {/* Chief Judge Final Synthesis */}
@@ -271,14 +273,19 @@ export function DebatePage() {
             </div>
 
             <div className="space-y-5 p-5">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-accent-600 dark:text-emerald-400">
-                  Final Research Thesis
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#242933] dark:bg-[#101318]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-accent-600 dark:text-emerald-400">
+                    Main Result &amp; Balanced Assessment
+                  </div>
+                  <span className="font-mono text-[10px] text-slate-600 dark:text-slate-400">
+                    Data Basis: Verified NSE Market + Claim Ledger ({activeSession.chief_judge.evidence_quality})
+                  </span>
                 </div>
-                <p className="mt-1 text-sm font-semibold leading-relaxed text-slate-900 dark:text-white">
+                <p className="mt-1.5 text-sm font-semibold leading-relaxed text-slate-900 dark:text-white">
                   {activeSession.chief_judge.final_thesis}
                 </p>
-                <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                <p className="mt-2 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
                   {activeSession.chief_judge.final_explanation}
                 </p>
               </div>
@@ -349,9 +356,9 @@ export function DebatePage() {
               agent={activeSession.bear_analyst}
               accent={{
                 icon: TrendingDown,
-                iconColor: 'text-rose-600 dark:text-rose-400',
-                badgeClass: 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
-                dotClass: 'bg-rose-500',
+                iconColor: 'text-red-600 dark:text-red-400',
+                badgeClass: 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300',
+                dotClass: 'bg-red-600',
               }}
             />
             <AgentColumnCard

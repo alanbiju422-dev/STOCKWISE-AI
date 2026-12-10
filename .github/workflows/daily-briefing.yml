@@ -1,0 +1,42 @@
+name: Daily STOCKWISE Briefing
+
+on:
+  schedule:
+    # 09:15 Asia/Kolkata on weekdays (GitHub cron is UTC).
+    - cron: '45 3 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stockwise-daily-briefing
+  cancel-in-progress: false
+
+jobs:
+  generate-briefing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Trigger the idempotent tracked backend job
+        shell: bash
+        env:
+          STOCKWISE_API_BASE_URL: ${{ secrets.STOCKWISE_API_BASE_URL }}
+          STOCKWISE_DEMO_TOKEN: ${{ secrets.STOCKWISE_DEMO_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${STOCKWISE_API_BASE_URL}" || -z "${STOCKWISE_DEMO_TOKEN}" ]]; then
+            echo "Configure STOCKWISE_API_BASE_URL and STOCKWISE_DEMO_TOKEN repository secrets."
+            exit 1
+          fi
+          if [[ "${STOCKWISE_API_BASE_URL}" != https://* ]]; then
+            echo "STOCKWISE_API_BASE_URL must use HTTPS so the demo token is protected in transit."
+            exit 1
+          fi
+          api_origin="${STOCKWISE_API_BASE_URL%/}"
+          curl --fail --silent --show-error \
+            --proto '=https' --connect-timeout 10 --max-time 420 \
+            -X POST "${api_origin}/api/jobs/run?job_name=daily_briefing" \
+            -H "X-Stockwise-Token: ${STOCKWISE_DEMO_TOKEN}" \
+            -H "Accept: application/json" \
+            --output /dev/null

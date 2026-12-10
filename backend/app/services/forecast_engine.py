@@ -103,6 +103,9 @@ def generate_four_week_forecast(
     symbol: str,
     force_refresh: bool = False,
     persist: bool = True,
+    prefetched_quote: Optional[Dict[str, Any]] = None,
+    prefetched_fundamentals: Optional[Dict[str, Any]] = None,
+    prefetched_stock_history: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Generate and persist a transparent four-week NIFTY 50 outperformance forecast."""
     if symbol not in SUPPORTED_STOCKS:
@@ -111,11 +114,11 @@ def generate_four_week_forecast(
     meta = SUPPORTED_STOCKS[symbol]
     bench_symbol = BENCHMARK_INDEX["symbol"]
 
-    stock_quote = get_stock_quote(symbol, db=db, force_refresh=force_refresh)
+    stock_quote = prefetched_quote or get_stock_quote(symbol, db=db, force_refresh=force_refresh)
     bench_quote = get_stock_quote(bench_symbol, db=db, force_refresh=force_refresh)
-    stock_hist = get_stock_history(symbol, range_key="6M", db=db, force_refresh=force_refresh)
+    stock_hist = prefetched_stock_history or get_stock_history(symbol, range_key="6M", db=db, force_refresh=force_refresh)
     bench_hist = get_stock_history(bench_symbol, range_key="6M", db=db, force_refresh=force_refresh)
-    fundamentals = get_stock_fundamentals(symbol, db=db, force_refresh=force_refresh)
+    fundamentals = prefetched_fundamentals or get_stock_fundamentals(symbol, db=db, force_refresh=force_refresh)
 
     stock_closes, bench_closes = _extract_aligned_close_series(stock_hist, bench_hist)
 

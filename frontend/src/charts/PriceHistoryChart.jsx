@@ -69,7 +69,7 @@ function CustomTooltip({ active, payload }) {
   );
 }
 
-export function PriceHistoryChart({
+export const PriceHistoryChart = React.memo(function PriceHistoryChart({
   history,
   selectedRange,
   onRangeChange,
@@ -80,7 +80,7 @@ export function PriceHistoryChart({
   const hasSMA = points.some((p) => p.sma_20 !== null && p.sma_20 !== undefined);
   const firstClose = points.length > 0 ? points[0].close : null;
   const periodPositive = (history?.period_change ?? 0) >= 0;
-  const strokeColor = periodPositive ? '#0D9488' : '#E11D48';
+  const strokeColor = periodPositive ? '#16A34A' : '#DC2626';
 
   return (
     <div className="panel">
@@ -97,12 +97,13 @@ export function PriceHistoryChart({
             </h2>
             {history?.period_change_pct !== null && history?.period_change_pct !== undefined && (
               <span
-                className={`metric-value rounded-md px-2 py-0.5 text-xs font-semibold ${
+                className={`metric-value inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold ${
                   periodPositive
                     ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                    : 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                    : 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300'
                 }`}
               >
+                <span aria-hidden="true">{periodPositive ? '▲' : '▼'}</span>
                 {formatSignedPercent(history.period_change_pct)} ({selectedRange})
               </span>
             )}
@@ -216,12 +217,34 @@ export function PriceHistoryChart({
                 </ComposedChart>
               </ResponsiveContainer>
             </div>
-            {history?.note && (
-              <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">{history.note}</p>
-            )}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-600 dark:border-[#242933] dark:text-slate-400">
+              <div className="flex flex-wrap items-center gap-4">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: strokeColor }}
+                    aria-hidden="true"
+                  />
+                  Closing Price ({periodPositive ? 'Period Gain' : 'Period Loss'})
+                </span>
+                {hasSMA && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-0.5 w-4 border-t-2 border-dashed border-amber-500" aria-hidden="true" />
+                    20-Day SMA
+                  </span>
+                )}
+                {firstClose !== null && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-0.5 w-4 border-t border-dashed border-slate-500" aria-hidden="true" />
+                    Range Start ({formatINR(firstClose)})
+                  </span>
+                )}
+              </div>
+              {history?.note && <span>{history.note}</span>}
+            </div>
           </>
         )}
       </div>
     </div>
   );
-}
+});

@@ -14,6 +14,7 @@ from app.schemas.firewall import (
     FirewallCheckRequest,
     FirewallDecisionResponse,
     VerificationSessionResponse,
+    validate_safe_filename,
 )
 from app.services.advanced_evidence_engine import (
     list_verification_sessions,
@@ -46,14 +47,12 @@ class DocumentInspectRequest(BaseModel):
     @field_validator("filename")
     @classmethod
     def validate_filename_extension(cls, value: str) -> str:
-        cleaned = value.strip()
+        cleaned = validate_safe_filename(value)
         lower = cleaned.lower()
         if not any(lower.endswith(ext) for ext in ALLOWED_DOC_EXTENSIONS):
             raise ValueError(
                 f"Only safe UTF-8 text document extensions are permitted: {', '.join(ALLOWED_DOC_EXTENSIONS)}."
             )
-        if "/" in cleaned or "\\" in cleaned or ".." in cleaned:
-            raise ValueError("Filename must not contain directory traversal path characters.")
         return cleaned
 
 
@@ -66,11 +65,9 @@ class PdfDocumentInspectRequest(BaseModel):
     @field_validator("filename")
     @classmethod
     def validate_pdf_filename(cls, value: str) -> str:
-        cleaned = value.strip()
+        cleaned = validate_safe_filename(value)
         if not cleaned.lower().endswith(".pdf"):
             raise ValueError("PDF endpoint accepts only .pdf filenames.")
-        if "/" in cleaned or "\\" in cleaned or ".." in cleaned:
-            raise ValueError("Filename must not contain directory traversal path characters.")
         return cleaned
 
 

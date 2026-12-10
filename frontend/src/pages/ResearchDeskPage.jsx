@@ -7,7 +7,7 @@ import {
   History,
   RefreshCw,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, canAccessWorkspace, subscribeAuthState } from '../services/api';
 import {
   SUPPORTED_STOCK_LIST,
   formatCompactIndian,
@@ -26,6 +26,7 @@ import { RiskMetricsPanel } from '../components/RiskMetricsPanel';
 import { ErrorPanel, LoadingPanel } from '../components/StateFeedback';
 
 export function ResearchDeskPage() {
+  const [workspaceAccess, setWorkspaceAccess] = useState(canAccessWorkspace());
   const [searchParams, setSearchParams] = useSearchParams();
   const initialSymbol = SUPPORTED_STOCK_LIST.some((s) => s.symbol === searchParams.get('symbol'))
     ? searchParams.get('symbol')
@@ -43,6 +44,8 @@ export function ResearchDeskPage() {
   const [historyLoading, setHistoryLoading] = useState(true);
 
   const [researchLog, setResearchLog] = useState([]);
+
+  useEffect(() => subscribeAuthState(() => setWorkspaceAccess(canAccessWorkspace())), []);
 
   // Sync URL query param -> state
   useEffect(() => {
@@ -65,19 +68,12 @@ export function ResearchDeskPage() {
     }
     setError(null);
     try {
-      let res;
-      try {
-        res = await api.getStockResearch(targetSymbol, { refresh: forceRefresh, persist: true });
-      } catch (persistErr) {
-        if (persistErr?.status === 401 || persistErr?.status === 403) {
-          // Allow public read-only deterministic calculation without persisting when locked in demo_token mode
-          res = await api.getStockResearch(targetSymbol, { refresh: forceRefresh, persist: false });
-        } else {
-          throw persistErr;
-        }
-      }
+      const res = await api.getStockResearch(targetSymbol, {
+        refresh: forceRefresh,
+        persist: workspaceAccess,
+      });
       setResearch(res);
-      const log = await api.getResearchHistory(targetSymbol, 10).catch(() => []);
+      const log = workspaceAccess ? await api.getResearchHistory(targetSymbol, 10).catch(() => []) : [];
       setResearchLog(Array.isArray(log) ? log : []);
     } catch (err) {
       setError(err);
@@ -85,7 +81,7 @@ export function ResearchDeskPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [workspaceAccess]);
 
   useEffect(() => {
     loadResearch(symbol, false);

@@ -132,8 +132,8 @@ export function MarketNewsPage() {
         />
       ) : (
         <div className="grid grid-cols-1 gap-4">
-          {items.map((item) => (
-            <article key={item.id} className="panel p-5 transition hover:border-slate-300 dark:hover:border-slate-700">
+          {items.map((item, index) => (
+            <article key={item.id ?? `${item.source_url || item.related_stock}-${item.headline}-${index}`} className="panel p-5 transition hover:border-slate-300 dark:hover:border-slate-700">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex flex-wrap items-center gap-2">

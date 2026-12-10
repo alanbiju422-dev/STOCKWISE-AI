@@ -259,7 +259,7 @@ export function PassageEvidencePanel() {
                         <div className="mb-1 font-sans text-[10px] font-semibold uppercase text-slate-400">
                           Matched Source Passage
                         </div>
-                        "{cl.matched_passage}"
+                        &quot;{cl.matched_passage}&quot;
                       </blockquote>
                     )}
                   </div>

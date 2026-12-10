@@ -14,7 +14,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, canAccessWorkspace, subscribeAuthState } from '../services/api';
 import {
   SUPPORTED_STOCK_LIST,
   formatTimestamp,
@@ -36,8 +36,25 @@ const STATUS_FILTERS = [
 ];
 
 export function EvidenceVerificationPage() {
+  const [workspaceAccess, setWorkspaceAccess] = useState(canAccessWorkspace());
   const location = useLocation();
   const [activeTab, setActiveTab] = useState('passages'); // 'passages' | 'firewall' | 'verify' | 'manipulation'
+  const tabOrder = ['passages', 'firewall', 'verify', 'manipulation'];
+
+  const handleTabKeyDown = (event) => {
+    const currentIndex = tabOrder.indexOf(activeTab);
+    let nextIndex = currentIndex;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabOrder.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabOrder.length) % tabOrder.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = tabOrder.length - 1;
+    else return;
+
+    event.preventDefault();
+    const nextTab = tabOrder[nextIndex];
+    setActiveTab(nextTab);
+    document.getElementById(`evidence-tab-${nextTab}`)?.focus();
+  };
 
   // Submission form state
   const [claimText, setClaimText] = useState('');
@@ -59,6 +76,8 @@ export function EvidenceVerificationPage() {
   const [demoCases, setDemoCases] = useState([]);
   const [demosLoading, setDemosLoading] = useState(true);
 
+  useEffect(() => subscribeAuthState(() => setWorkspaceAccess(canAccessWorkspace())), []);
+
   // Pre-fill when navigated from News Feed or another view
   useEffect(() => {
     const incoming = location.state;
@@ -73,6 +92,15 @@ export function EvidenceVerificationPage() {
   const loadClaims = useCallback(async (filterVal = statusFilter) => {
     setClaimsLoading(true);
     setClaimsError(null);
+    if (!workspaceAccess) {
+      setClaims([]);
+      setClaimsError(Object.assign(new Error('Unlock the controlled demo workspace to view saved verification records.'), {
+        status: 401,
+        isAuthError: true,
+      }));
+      setClaimsLoading(false);
+      return;
+    }
     try {
       const rows = await api.getEvidenceClaims(filterVal, 50);
       setClaims(Array.isArray(rows) ? rows : []);
@@ -81,7 +109,7 @@ export function EvidenceVerificationPage() {
     } finally {
       setClaimsLoading(false);
     }
-  }, [statusFilter]);
+  }, [statusFilter, workspaceAccess]);
 
   useEffect(() => {
     loadClaims(statusFilter);
@@ -125,7 +153,7 @@ export function EvidenceVerificationPage() {
       setActiveResult(result);
       await loadClaims(statusFilter);
     } catch (err) {
-      setFormError(err?.message || 'Evidence verification request failed.');
+      setFormError(err || new Error('Evidence verification request failed.'));
     } finally {
       setSubmitting(false);
     }
@@ -161,9 +189,19 @@ export function EvidenceVerificationPage() {
     <div className="space-y-6">
       {/* Top Workspace Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900">
+        <div
+          className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-800 dark:bg-slate-900"
+          role="tablist"
+          aria-label="Evidence and integrity tools"
+        >
           <button
+            id="evidence-tab-passages"
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'passages'}
+            aria-controls="evidence-panel-passages"
+            tabIndex={activeTab === 'passages' ? 0 : -1}
+            onKeyDown={handleTabKeyDown}
             onClick={() => setActiveTab('passages')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
               activeTab === 'passages'
@@ -175,7 +213,13 @@ export function EvidenceVerificationPage() {
             Passage Evidence Engine
           </button>
           <button
+            id="evidence-tab-firewall"
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'firewall'}
+            aria-controls="evidence-panel-firewall"
+            tabIndex={activeTab === 'firewall' ? 0 : -1}
+            onKeyDown={handleTabKeyDown}
             onClick={() => setActiveTab('firewall')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
               activeTab === 'firewall'
@@ -187,7 +231,13 @@ export function EvidenceVerificationPage() {
             Information Firewall & SHA-256
           </button>
           <button
+            id="evidence-tab-verify"
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'verify'}
+            aria-controls="evidence-panel-verify"
+            tabIndex={activeTab === 'verify' ? 0 : -1}
+            onKeyDown={handleTabKeyDown}
             onClick={() => setActiveTab('verify')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
               activeTab === 'verify'
@@ -199,7 +249,13 @@ export function EvidenceVerificationPage() {
             Classic Claim Verifier
           </button>
           <button
+            id="evidence-tab-manipulation"
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'manipulation'}
+            aria-controls="evidence-panel-manipulation"
+            tabIndex={activeTab === 'manipulation' ? 0 : -1}
+            onKeyDown={handleTabKeyDown}
             onClick={() => setActiveTab('manipulation')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
               activeTab === 'manipulation'
@@ -218,20 +274,32 @@ export function EvidenceVerificationPage() {
       </div>
 
       {activeTab === 'passages' ? (
-        <PassageEvidencePanel />
+        <div id="evidence-panel-passages" role="tabpanel" aria-labelledby="evidence-tab-passages" tabIndex={0}>
+          <PassageEvidencePanel />
+        </div>
       ) : activeTab === 'firewall' ? (
-        <FirewallAndIntegrityPanel />
+        <div id="evidence-panel-firewall" role="tabpanel" aria-labelledby="evidence-tab-firewall" tabIndex={0}>
+          <FirewallAndIntegrityPanel />
+        </div>
       ) : activeTab === 'manipulation' ? (
-        demosLoading ? (
-          <LoadingPanel message="Loading rule-based manipulation detection cases..." />
-        ) : (
-          <ManipulationDemoPanel
-            cases={demoCases}
-            onLoadIntoVerifier={handleLoadDemoIntoVerifier}
-          />
-        )
+        <div id="evidence-panel-manipulation" role="tabpanel" aria-labelledby="evidence-tab-manipulation" tabIndex={0}>
+          {demosLoading ? (
+            <LoadingPanel message="Loading rule-based manipulation detection cases..." />
+          ) : (
+            <ManipulationDemoPanel
+              cases={demoCases}
+              onLoadIntoVerifier={handleLoadDemoIntoVerifier}
+            />
+          )}
+        </div>
       ) : (
-        <div className="space-y-6">
+        <div
+          id="evidence-panel-verify"
+          role="tabpanel"
+          aria-labelledby="evidence-tab-verify"
+          tabIndex={0}
+          className="space-y-6"
+        >
           {/* Form + Live Verification Output */}
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Submission Form */}
@@ -257,7 +325,7 @@ export function EvidenceVerificationPage() {
                       >
                         Financial Claim *
                       </label>
-                      <span className="font-mono text-[10px] text-slate-400">
+                      <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
                         {claimText.length} / 2000
                       </span>
                     </div>
@@ -342,9 +410,11 @@ export function EvidenceVerificationPage() {
                   </div>
 
                   {formError && (
-                    <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
-                      {formError}
-                    </div>
+                    typeof formError === 'string' ? (
+                      <ErrorPanel title="Evidence verification input needs attention" message={formError} />
+                    ) : (
+                      <ErrorPanel title="Evidence verification request failed" error={formError} />
+                    )
                   )}
                 </div>
               </div>
@@ -413,19 +483,19 @@ export function EvidenceVerificationPage() {
                   {/* Metadata Grid */}
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
-                      <div className="text-[10px] uppercase tracking-wider text-slate-400">Source Domain</div>
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">Source Domain</div>
                       <div className="mt-1 truncate font-mono text-xs font-medium text-slate-800 dark:text-slate-200">
                         {activeResult.source_domain || 'None supplied'}
                       </div>
                     </div>
                     <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
-                      <div className="text-[10px] uppercase tracking-wider text-slate-400">Domain Trust Tier</div>
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">Domain Trust Tier</div>
                       <div className="mt-1 font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
                         {activeResult.domain_trust_tier || 'UNKNOWN'}
                       </div>
                     </div>
                     <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
-                      <div className="text-[10px] uppercase tracking-wider text-slate-400">Related Equity</div>
+                      <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">Related Equity</div>
                       <div className="mt-1 font-mono text-xs font-semibold text-accent-600 dark:text-emerald-400">
                         {activeResult.related_symbol || 'General Market'}
                       </div>

@@ -10,18 +10,28 @@ export default {
       },
       colors: {
         canvas: {
-          light: '#F8FAFC',
-          dark: '#0B0F17',
+          light: '#F7F8FA',
+          dark: '#0B0D10',
         },
         surface: {
           light: '#FFFFFF',
-          dark: '#111827',
+          dark: '#14171C',
         },
         accent: {
-          50: '#ECFDF5',
-          500: '#0D9488',
-          600: '#0F766E',
-          700: '#115E59',
+          50: '#F0FDF4',
+          500: '#16A34A',
+          600: '#15803D',
+          700: '#166534',
+        },
+        gain: {
+          light: '#15803D',
+          DEFAULT: '#16A34A',
+          dark: '#4ADE80',
+        },
+        loss: {
+          light: '#B91C1C',
+          DEFAULT: '#DC2626',
+          dark: '#F87171',
         },
       },
     },

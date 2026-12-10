@@ -54,12 +54,12 @@ const STATUS_STYLES = {
   },
   SELL: {
     classes:
-      'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800/70',
+      'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/60 dark:text-red-300 dark:border-red-800/70',
     icon: ArrowDownRight,
   },
   FULL_SELL: {
     classes:
-      'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800/70',
+      'bg-red-100/80 text-red-800 border-red-300 dark:bg-red-950/80 dark:text-red-200 dark:border-red-700/80',
     icon: MinusCircle,
   },
   REMOVE: {

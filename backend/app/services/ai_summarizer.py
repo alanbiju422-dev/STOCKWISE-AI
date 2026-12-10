@@ -10,8 +10,7 @@ Strict trust & isolation rules:
 
 from typing import Any, Dict
 
-import httpx
-
+from app.services.ai_provider import AITextRequest, get_configured_ai_provider
 from app.config import get_settings
 
 settings = get_settings()
@@ -19,7 +18,8 @@ settings = get_settings()
 
 def generate_optional_ai_explanation(research_summary_context: Dict[str, Any]) -> Dict[str, Any]:
     """Generate an optional concise research narrative using Gemini if configured."""
-    if not settings.gemini_configured:
+    provider = get_configured_ai_provider()
+    if provider is None:
         return {
             "enabled": False,
             "status": "NOT_CONFIGURED",
@@ -27,8 +27,8 @@ def generate_optional_ai_explanation(research_summary_context: Dict[str, Any]) -
             "model": None,
             "summary": None,
             "note": (
-                "Optional Gemini AI summary is disabled because GEMINI_API_KEY is not configured. "
-                "All deterministic research scores and evidence checks are operating normally."
+                "Deterministic research engine active. Configure GEMINI_API_KEY in backend settings to enable "
+                "optional LLM narrative commentary."
             ),
         }
 
@@ -44,12 +44,15 @@ def generate_optional_ai_explanation(research_summary_context: Dict[str, Any]) -
     availability_note = research_summary_context.get("data_availability_summary")
 
     prompt = (
-        "You are assisting an educational Indian equity research tool called STOCKWISE AI.\n"
-        "Write a neutral, factual 3-sentence summary explaining the deterministic research metrics below.\n"
+        "You are assisting an educational Indian equity research platform called STOCKWISE AI.\n"
+        "Write a concise, beginner-friendly 3-to-4 sentence research summary structured around:\n"
+        "(1) Main Result (what the directional score indicates for this specific stock),\n"
+        "(2) Data Basis (which Fundamental, News, and Market components contributed),\n"
+        "(3) Key Risks & Limitations (including risk level and any unavailable components).\n"
         "Strict rules:\n"
         "1. Do NOT invent any financial figures, news events, or evidence not present below.\n"
         "2. Do NOT recommend buying, selling, or holding the stock, and do NOT state return probabilities.\n"
-        "3. Explicitly acknowledge any unavailable component.\n\n"
+        "3. Use plain, direct financial language with zero generic filler.\n\n"
         f"Stock: {company} ({symbol})\n"
         f"Experimental Directional Score (S in [-1, 1]): {score} ({signal_label})\n"
         f"Fundamental Component (F): {f_val if f_val is not None else 'UNAVAILABLE'}\n"
@@ -59,48 +62,18 @@ def generate_optional_ai_explanation(research_summary_context: Dict[str, Any]) -
         f"Data Availability Note: {availability_note}\n"
     )
 
-    endpoint = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.gemini_model}:generateContent"
-    )
-
     try:
-        with httpx.Client(timeout=settings.http_timeout_seconds) as client:
-            response = client.post(
-                endpoint,
-                headers={"x-goog-api-key": settings.gemini_api_key.strip()},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": 0.2,
-                        "maxOutputTokens": 220,
-                    },
-                },
-            )
-            response.raise_for_status()
-            payload = response.json()
-
-        candidates = payload.get("candidates") or []
-        text_parts = []
-        if candidates:
-            parts = (candidates[0].get("content") or {}).get("parts") or []
-            for p in parts:
-                if isinstance(p.get("text"), str):
-                    text_parts.append(p["text"].strip())
-        summary_text = " ".join(text_parts).strip()
-
-        if not summary_text:
-            raise RuntimeError("Gemini response contained no text output.")
+        result = provider.generate(AITextRequest(prompt=prompt, temperature=0.2, max_output_tokens=260))
 
         return {
             "enabled": True,
             "status": "AVAILABLE",
-            "provider": "Google Gemini",
-            "model": settings.gemini_model,
-            "summary": summary_text,
+            "provider": result.provider,
+            "model": result.model,
+            "summary": result.text,
             "note": (
-                "AI-generated explanation derived solely from the deterministic metrics shown on this page. "
-                "AI output cannot alter verification statuses or create evidence."
+                "Gemini-assisted narrative derived solely from the deterministic metrics on this page. "
+                "Cannot alter verification statuses or create evidence."
             ),
         }
     except Exception as exc:

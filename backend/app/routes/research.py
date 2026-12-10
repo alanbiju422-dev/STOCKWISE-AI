@@ -14,7 +14,7 @@ from app.utils.access_control import (
     verify_demo_token_or_raise,
 )
 from app.utils.constants import SUPPORTED_STOCKS
-from app.utils.rate_limit import rate_limit_default
+from app.utils.rate_limit import rate_limit_default, rate_limit_expensive
 from app.utils.security import validate_stock_symbol
 
 router = APIRouter(prefix="/research", tags=["Stock Research Desk"])
@@ -44,7 +44,7 @@ def get_research_history(
 @router.get(
     "/{symbol}",
     response_model=StockResearchResponse,
-    dependencies=[Depends(rate_limit_default)],
+    dependencies=[Depends(rate_limit_expensive)],
 )
 def get_stock_research(
     symbol: str,

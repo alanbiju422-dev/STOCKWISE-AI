@@ -2,7 +2,7 @@
 
 from typing import Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class PortfolioCreateRequest(BaseModel):
@@ -34,6 +34,8 @@ class HoldingSellRequest(BaseModel):
 
 
 class PortfolioStressTestRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     scenario_key: str = Field(
         default="broad_market_decline",
         description=(

@@ -98,7 +98,7 @@ export function DailyBriefingPage() {
   };
 
   if (loading && !briefing) {
-    return <LoadingPanel message="Checking latest Daily AI Market Briefing..." />;
+    return <LoadingPanel message="Checking latest Daily Market Briefing..." />;
   }
 
   return (

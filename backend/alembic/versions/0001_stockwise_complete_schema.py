@@ -69,10 +69,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Conservative downgrade: remove only newly added Phase G/D/I tables to protect core user data
-    bind = op.get_bind()
-    inspector = inspect(bind)
-    existing = set(inspector.get_table_names())
-    for tbl in ("job_run_logs", "calibration_runs", "market_history_cache"):
-        if tbl in existing:
-            op.drop_table(tbl)
+    # This revision used metadata.create_all(checkfirst=True) against both fresh and
+    # pre-existing databases, so it cannot reliably know which tables it owns.
+    # Refuse destructive table drops; preserving user tables and rows is safer than
+    # pretending a partial downgrade can reconstruct pre-migration ownership.
+    return

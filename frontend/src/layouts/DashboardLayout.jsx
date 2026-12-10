@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -33,7 +33,10 @@ import {
   api,
   clearDemoToken,
   closeAuthTokenPrompt,
+  getAuthState,
+  getDemoToken,
   openAuthTokenPrompt,
+  setTokenRequired,
   setDemoToken,
   subscribeAuthState,
   subscribeBackendConnection,
@@ -69,7 +72,7 @@ const NAV_GROUPS = [
     heading: 'Memory & Reports',
     items: [
       { to: '/memory', label: 'Research Memory', icon: GitCompare },
-      { to: '/reports', label: 'AI Reports', icon: FileText },
+      { to: '/reports', label: 'Research Reports', icon: FileText },
       { to: '/about', label: 'About', icon: Info },
     ],
   },
@@ -81,7 +84,7 @@ const PAGE_META = {
     subtitle: 'NSE large-cap research snapshot, live/cached quotes, and recent verification activity',
   },
   '/briefing': {
-    title: 'Daily AI Market Briefing',
+    title: 'Daily Market Briefing',
     subtitle: 'Source-attributed NIFTY 50, NSE movements, verified developments, suspicious rumours, and job runs',
   },
   '/research': {
@@ -113,7 +116,7 @@ const PAGE_META = {
     subtitle: 'Test REAL SHOCK, FAKE SHOCK, and POISONED DOCUMENT scenarios against the firewall',
   },
   '/memory': {
-    title: 'AI Research Memory & Comparison',
+    title: 'Research Memory & Comparison',
     subtitle: 'Timestamped longitudinal audit comparing previous vs. current conclusions, forecasts, and evidence',
   },
   '/reports': {
@@ -145,6 +148,8 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
   const [showToken, setShowToken] = useState(false);
   const [verifyingToken, setVerifyingToken] = useState(false);
   const [modalFeedback, setModalFeedback] = useState(null);
+  const tokenDialogRef = useRef(null);
+  const previousFocusRef = useRef(null);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -159,6 +164,19 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
     try {
       const res = await api.getHealth();
       setHealth(res);
+      const required = Boolean(res?.access_control?.token_required);
+      setTokenRequired(required);
+      const savedToken = getDemoToken();
+      if (required && savedToken && !getAuthState().tokenValidated) {
+        try {
+          await api.verifyAccessToken(savedToken);
+        } catch (err) {
+          if (err?.status === 401) {
+            clearDemoToken();
+            openAuthTokenPrompt('The saved demo token is no longer valid. Enter a current token to unlock workspace data.', 401);
+          }
+        }
+      }
     } catch (err) {
       setHealth({
         status: err?.code === 'TIMEOUT' || err?.code === 'BACKEND_STARTING' ? 'waking' : 'offline',
@@ -178,16 +196,48 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
     }
   }, [conn.status, health, checkingHealth, checkHealth]);
 
-  // Close token dialog on Escape key
+  // Keep keyboard focus inside the token dialog and return it to the opener on close.
   useEffect(() => {
     if (!authState.promptOpen) return undefined;
+    previousFocusRef.current = document.activeElement;
+    const dialog = tokenDialogRef.current;
+    const getFocusable = () =>
+      Array.from(
+        dialog?.querySelectorAll(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ) || []
+      );
+    getFocusable()[0]?.focus();
+
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         closeAuthTokenPrompt();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+
+      const focusable = getFocusable();
+      if (focusable.length === 0) {
+        e.preventDefault();
+        dialog?.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !dialog?.contains(document.activeElement))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !dialog?.contains(document.activeElement))) {
+        e.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      const previous = previousFocusRef.current;
+      if (previous && previous.isConnected && typeof previous.focus === 'function') previous.focus();
+    };
   }, [authState.promptOpen]);
 
   const handleQuickStockSelect = (e) => {
@@ -240,6 +290,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
   const apiDegraded = health?.status === 'degraded';
   const apiWaking = conn.isWakingUp || checkingHealth || health?.status === 'waking';
   const tokenRequired = Boolean(health?.access_control?.token_required);
+  const tokenUnlocked = Boolean(tokenRequired && authState.hasToken && authState.tokenValidated);
 
   const statusLabel = apiWaking
     ? 'Waking up'
@@ -267,6 +318,12 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
 
   return (
     <div className="min-h-screen bg-canvas-light text-slate-900 dark:bg-canvas-dark dark:text-slate-100">
+      <a
+        href="#main-content"
+        className="sr-only fixed left-3 top-3 z-[60] rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-900 shadow-lg focus:not-sr-only focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-emerald-700"
+      >
+        Skip to main content
+      </a>
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-sm lg:hidden"
@@ -280,6 +337,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
           role="dialog"
           aria-modal="true"
           aria-labelledby="demo-token-dialog-title"
+          ref={tokenDialogRef}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
         >
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
@@ -310,7 +368,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
             </div>
 
             {authState.authErrorMessage && (
-              <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/70 p-2.5 text-xs text-indigo-900 dark:border-indigo-900/60 dark:bg-indigo-950/30 dark:text-indigo-200">
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
                 {authState.authErrorMessage}
               </div>
             )}
@@ -402,25 +460,28 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 dark:border-slate-800 dark:bg-slate-950 lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 dark:border-[#242933] dark:bg-[#101318] lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         {/* Brand */}
-        <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-5 dark:border-slate-800">
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-5 dark:border-[#242933]">
           <button
             type="button"
             onClick={() => navigate('/')}
             className="flex items-center gap-2.5 text-left"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-emerald-400 dark:bg-emerald-500/15 dark:ring-1 dark:ring-emerald-500/30">
-              <ShieldCheck className="h-5 w-5" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-900 text-white dark:border-[#2E3440] dark:bg-[#181C24]">
+              <span className="flex items-end gap-0.5" aria-hidden="true">
+                <span className="h-3 w-1.5 rounded-sm bg-red-500" />
+                <span className="h-4.5 w-1.5 rounded-sm bg-emerald-500" />
+              </span>
             </div>
             <div>
               <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-white">
                 STOCKWISE <span className="text-accent-600 dark:text-emerald-400">AI</span>
               </div>
-              <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <div className="text-[10px] font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
                 NSE Research &amp; Verification
               </div>
             </div>
@@ -436,7 +497,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
         </div>
 
         {/* Tagline strip */}
-        <div className="shrink-0 border-b border-slate-100 bg-slate-50/70 px-5 py-2 dark:border-slate-800/70 dark:bg-slate-900/50">
+        <div className="shrink-0 border-b border-slate-100 bg-slate-50/70 px-5 py-2 dark:border-[#242933] dark:bg-[#14171C]">
           <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
             Verify the Market. Challenge the Signals.
           </p>
@@ -446,7 +507,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
         <nav className="flex-1 space-y-4 overflow-y-auto px-3 py-3" aria-label="Main navigation">
           {NAV_GROUPS.map((group) => (
             <div key={group.heading}>
-              <div className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              <div className="mb-1 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 {group.heading}
               </div>
               <div className="space-y-0.5">
@@ -457,10 +518,10 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
                     end={end}
                     onClick={() => setSidebarOpen(false)}
                     className={({ isActive }) =>
-                      `flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition ${
+                      `flex items-center gap-2.5 rounded-lg border-l-2 px-3 py-2 text-xs font-medium transition ${
                         isActive
-                          ? 'bg-slate-900 text-white shadow-sm dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-1 dark:ring-emerald-500/30'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-slate-100'
+                          ? 'border-accent-600 bg-emerald-50/80 font-semibold text-slate-950 dark:border-emerald-500 dark:bg-[#1A2220] dark:text-emerald-300'
+                          : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-[#181C24] dark:hover:text-slate-100'
                       }`
                     }
                   >
@@ -506,7 +567,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
 
       {/* Main Content Wrapper */}
       <div className="flex min-h-screen flex-col lg:pl-64">
-        <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/90 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/90">
+        <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-md dark:border-[#242933] dark:bg-[#101318]/95">
           <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-3">
               <button
@@ -550,7 +611,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
                 type="button"
                 onClick={handleOpenTokenModal}
                 title={
-                  authState.hasToken
+                  tokenUnlocked
                     ? 'Demo access token active in this session'
                     : tokenRequired
                       ? 'Demo access token required to unlock workspace'
@@ -561,17 +622,17 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
                   authState.hasToken
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300'
                     : tokenRequired
-                      ? 'border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                      ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-700/80 dark:bg-amber-950/50 dark:text-amber-200'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-[#2E3440] dark:bg-[#14171C] dark:text-slate-300 dark:hover:bg-[#1C212B]'
                 }`}
               >
-                {authState.hasToken ? (
+                {tokenUnlocked ? (
                   <Unlock className="h-3.5 w-3.5" />
                 ) : (
                   <Lock className="h-3.5 w-3.5" />
                 )}
                 <span className="hidden md:inline">
-                  {authState.hasToken ? 'Unlocked' : tokenRequired ? 'Unlock Demo' : 'Access Token'}
+                  {tokenUnlocked ? 'Unlocked' : tokenRequired ? 'Unlock Demo' : 'Access Token'}
                 </span>
               </button>
 
@@ -588,11 +649,11 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
           </div>
         </header>
 
-        {tokenRequired && !authState.hasToken && (
-          <div className="no-print border-b border-indigo-200 bg-indigo-50/90 px-4 py-2 text-xs text-indigo-950 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-200 sm:px-6 lg:px-8">
+        {tokenRequired && !tokenUnlocked && (
+          <div className="no-print border-b border-amber-200 bg-amber-50/90 px-4 py-2 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200 sm:px-6 lg:px-8">
             <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
               <span className="flex items-center gap-2">
-                <KeyRound className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
                 <span>
                   <strong>Controlled Demo Mode:</strong> Market overview and news are public; enter your session access
                   token to view saved workspace data or run analyses.
@@ -601,7 +662,7 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
               <button
                 type="button"
                 onClick={handleOpenTokenModal}
-                className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                className="rounded-md bg-accent-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-accent-700 dark:bg-emerald-600 dark:hover:bg-emerald-500"
               >
                 Enter Token
               </button>
@@ -622,6 +683,8 @@ export function DashboardLayout({ children, theme, toggleTheme }) {
         )}
 
         <main
+          id="main-content"
+          tabIndex={-1}
           key={`auth-scope-${authState.authVersion}`}
           className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8"
         >

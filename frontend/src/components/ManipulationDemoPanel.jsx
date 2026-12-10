@@ -24,11 +24,11 @@ export function ManipulationDemoPanel({ cases = [], onLoadIntoVerifier }) {
           <FlaskConical className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
             <p className="font-semibold">
-              Module 5 — Initial Rule-Based Manipulation Detection Demonstration
+              Manipulation Detection Demonstration
             </p>
             <p className="mt-1 leading-relaxed opacity-90">
               Inspect sample fabricated earnings leaks, misleading guaranteed-return promises, unsupported SEBI/RBI
-              attributions, and lookalike spoofed domains. This is an educational Phase 1 rule-based demonstration — not
+              attributions, and lookalike spoofed domains. This is a rule-based educational demonstration — not
               a complete deepfake detector or enterprise cybersecurity verification gateway.
             </p>
           </div>
@@ -113,7 +113,7 @@ export function ManipulationDemoPanel({ cases = [], onLoadIntoVerifier }) {
                   Submitted Claim (Preserved Verbatim)
                 </div>
                 <blockquote className="mt-1.5 rounded-lg border-l-4 border-rose-500 bg-slate-50 p-3.5 text-sm italic text-slate-800 dark:bg-slate-950 dark:text-slate-200">
-                  "{activeCase.claim_text}"
+                  &quot;{activeCase.claim_text}&quot;
                 </blockquote>
               </div>
 

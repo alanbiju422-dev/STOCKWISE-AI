@@ -160,7 +160,7 @@ export function MarketShockPage() {
                   </div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{sc.title}</h3>
                   <p className="rounded-lg bg-slate-50 p-2.5 text-xs italic text-slate-700 dark:bg-slate-950 dark:text-slate-300">
-                    "{sc.event_text}"
+                    &quot;{sc.event_text}&quot;
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">{sc.expected_firewall_behavior}</p>
                 </div>

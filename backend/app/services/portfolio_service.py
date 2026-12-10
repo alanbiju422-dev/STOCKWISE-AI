@@ -184,18 +184,23 @@ def add_holding(
         raise ValueError(
             f"Unsupported stock '{stock_symbol}'. Supported: {', '.join(SUPPORTED_STOCKS.keys())}."
         )
-    pf = db.query(PaperPortfolio).filter(PaperPortfolio.id == portfolio_id).first()
+    portfolio_query = db.query(PaperPortfolio).filter(PaperPortfolio.id == portfolio_id)
+    if db.get_bind().dialect.name == "postgresql":
+        portfolio_query = portfolio_query.with_for_update()
+    pf = portfolio_query.first()
     if pf is None:
         return None
 
-    holding = (
+    holding_query = (
         db.query(PortfolioHolding)
         .filter(
             PortfolioHolding.portfolio_id == portfolio_id,
             PortfolioHolding.stock_symbol == symbol,
         )
-        .first()
     )
+    if db.get_bind().dialect.name == "postgresql":
+        holding_query = holding_query.with_for_update()
+    holding = holding_query.first()
 
     now = datetime.now(timezone.utc)
     try:
@@ -231,6 +236,9 @@ def add_holding(
     except IntegrityError:
         db.rollback()
         raise ValueError("Concurrent holding conflict detected; please retry your transaction.")
+    except Exception:
+        db.rollback()
+        raise
     return get_portfolio_detail(db, portfolio_id)
 
 
@@ -244,18 +252,30 @@ def sell_holding(
 ) -> Optional[Dict[str, Any]]:
     """Execute a hypothetical partial SELL or full SELL transaction with exact quantity checks."""
     symbol = stock_symbol.strip().upper()
-    pf = db.query(PaperPortfolio).filter(PaperPortfolio.id == portfolio_id).first()
+    if symbol not in SUPPORTED_STOCKS:
+        raise ValueError(f"Unsupported stock '{stock_symbol}'. Supported: {', '.join(SUPPORTED_STOCKS.keys())}.")
+    quoted_price = None
+    if sell_price is None:
+        quote = get_stock_quote(symbol, db=db)
+        quoted_price = quote.get("current_price")
+
+    portfolio_query = db.query(PaperPortfolio).filter(PaperPortfolio.id == portfolio_id)
+    if db.get_bind().dialect.name == "postgresql":
+        portfolio_query = portfolio_query.with_for_update()
+    pf = portfolio_query.first()
     if pf is None:
         return None
 
-    holding = (
+    holding_query = (
         db.query(PortfolioHolding)
         .filter(
             PortfolioHolding.portfolio_id == portfolio_id,
             PortfolioHolding.stock_symbol == symbol,
         )
-        .first()
     )
+    if db.get_bind().dialect.name == "postgresql":
+        holding_query = holding_query.with_for_update()
+    holding = holding_query.first()
     if holding is None:
         raise LookupError(f"Holding for {symbol} not found in portfolio #{portfolio_id}.")
 
@@ -267,10 +287,12 @@ def sell_holding(
             f"Cannot sell {qty_to_sell} shares of {symbol}; only {holding.quantity} shares are currently held."
         )
 
-    exec_price = sell_price
-    if exec_price is None:
-        quote = get_stock_quote(symbol, db=db)
-        exec_price = quote.get("current_price") or holding.avg_purchase_price
+    if sell_price is not None:
+        exec_price = sell_price
+    elif quoted_price is not None:
+        exec_price = quoted_price
+    else:
+        exec_price = holding.avg_purchase_price
     exec_price = round(float(exec_price), 2)
 
     realized_pnl = round((exec_price - holding.avg_purchase_price) * min(qty_to_sell, holding.quantity), 2)
@@ -278,31 +300,35 @@ def sell_holding(
     is_full_sell = remaining <= 1e-4
 
     now = datetime.now(timezone.utc)
-    if is_full_sell:
-        action = "FULL_SELL"
-        sold_qty = holding.quantity
-        db.delete(holding)
-    else:
-        action = "SELL"
-        sold_qty = qty_to_sell
-        holding.quantity = remaining
-        holding.updated_at = now
+    try:
+        if is_full_sell:
+            action = "FULL_SELL"
+            sold_qty = holding.quantity
+            db.delete(holding)
+        else:
+            action = "SELL"
+            sold_qty = qty_to_sell
+            holding.quantity = remaining
+            holding.updated_at = now
 
-    base_note = notes.strip() if notes and notes.strip() else (
-        "Full hypothetical position exit" if is_full_sell else f"Partial hypothetical sell ({remaining} remaining)"
-    )
-    txn = PortfolioTransaction(
-        portfolio_id=portfolio_id,
-        stock_symbol=symbol,
-        action=action,
-        quantity=sold_qty,
-        price=exec_price,
-        notes=f"{base_note} | Realized P&L: INR {realized_pnl:+,.2f}",
-        timestamp=now,
-    )
-    db.add(txn)
-    pf.updated_at = now
-    db.commit()
+        base_note = notes.strip() if notes and notes.strip() else (
+            "Full hypothetical position exit" if is_full_sell else f"Partial hypothetical sell ({remaining} remaining)"
+        )
+        txn = PortfolioTransaction(
+            portfolio_id=portfolio_id,
+            stock_symbol=symbol,
+            action=action,
+            quantity=sold_qty,
+            price=exec_price,
+            notes=f"{base_note} | Realized P&L: INR {realized_pnl:+,.2f}",
+            timestamp=now,
+        )
+        db.add(txn)
+        pf.updated_at = now
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return get_portfolio_detail(db, portfolio_id)
 
 
@@ -763,9 +789,14 @@ def run_portfolio_stress_test(
         validated_overrides: Dict[str, float] = {}
         for k_sym, pct in overrides.items():
             pct_f = float(pct)
+            if not math.isfinite(pct_f):
+                raise ValueError(f"Custom shock for {k_sym} must be a finite number.")
+            normalized_symbol = k_sym.strip().upper()
+            if normalized_symbol not in SUPPORTED_STOCKS:
+                raise ValueError(f"Custom shock symbol '{k_sym}' is not supported.")
             if pct_f < -80.0 or pct_f > 100.0:
                 raise ValueError(f"Custom shock for {k_sym} must be between -80% and +100%.")
-            validated_overrides[k_sym.strip().upper()] = pct_f
+            validated_overrides[normalized_symbol] = pct_f
         assumptions.append(
             "Custom shocks applied: "
             + ", ".join(f"{s}: {p:+.1f}%" for s, p in validated_overrides.items())

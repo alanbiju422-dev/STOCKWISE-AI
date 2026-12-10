@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 import logging
+from time import perf_counter
 from typing import Dict
 
 from fastapi import FastAPI, Request
@@ -54,6 +55,7 @@ async def lifespan(app: FastAPI):
     for cfg_warn in settings.validate_production_config():
         logger.warning("Production configuration notice: %s", cfg_warn)
     yield
+    forecast.shutdown_backtest_executor(wait=False)
 
 
 app = FastAPI(
@@ -81,6 +83,20 @@ if settings.effective_cors_origin_regex:
     cors_kwargs["allow_origin_regex"] = settings.effective_cors_origin_regex
 
 app.add_middleware(CORSMiddleware, **cors_kwargs)
+
+
+@app.middleware("http")
+async def log_request_outcome(request: Request, call_next):
+    """Log request method, route, status, and duration without query or credential values."""
+    started = perf_counter()
+    response = await call_next(request)
+    duration_ms = (perf_counter() - started) * 1000
+    message_args = (request.method, request.url.path, response.status_code, duration_ms)
+    if response.status_code >= 500:
+        logger.error("http_request method=%s path=%s status=%d duration_ms=%.1f", *message_args)
+    else:
+        logger.info("http_request method=%s path=%s status=%d duration_ms=%.1f", *message_args)
+    return response
 
 
 @app.middleware("http")

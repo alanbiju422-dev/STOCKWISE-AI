@@ -17,11 +17,15 @@ Document integrity:
 
 from dataclasses import replace
 from datetime import datetime, timezone
+import base64
+import html
 import hashlib
 import io
 import json
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import unquote
 import uuid
 
 from pypdf import PdfReader
@@ -77,6 +81,7 @@ PROMPT_INJECTION_PATTERNS = [
 
 MAX_PDF_BYTES = 2 * 1024 * 1024  # 2 MB safe cap for PDF ingestion
 MAX_PDF_PAGES = 30
+BASE64_TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{24,4096}={0,2}(?![A-Za-z0-9+/=])")
 
 
 def extract_safe_pdf_text(pdf_bytes: bytes) -> Tuple[str, int]:
@@ -145,11 +150,21 @@ def compute_sha256(content_bytes: bytes) -> str:
 
 
 def detect_prompt_injection(text: str) -> List[Dict[str, str]]:
-    """Scan untrusted text or documents for embedded prompt-injection patterns."""
+    """Scan normalized untrusted text and common encoded forms for embedded control directives."""
     hits: List[Dict[str, str]] = []
-    source = text or ""
+    source = unicodedata.normalize("NFKC", html.unescape(unquote(text or "")))
+    source = "".join(char for char in source if unicodedata.category(char) != "Cf")
+    decoded_parts: List[str] = []
+    for token in BASE64_TOKEN_PATTERN.findall(source[:12000])[:50]:
+        try:
+            decoded = base64.b64decode(token, validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if decoded and sum(char.isprintable() or char.isspace() for char in decoded) / len(decoded) >= 0.85:
+            decoded_parts.append(decoded)
+    scan_text = source + "\n" + "\n".join(decoded_parts)
     for pat, label in PROMPT_INJECTION_PATTERNS:
-        match = pat.search(source)
+        match = pat.search(scan_text)
         if match:
             hits.append(
                 {

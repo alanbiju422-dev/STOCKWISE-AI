@@ -8,7 +8,7 @@ import {
 } from '../utils/formatters';
 import { DataFreshnessBadge } from './DataFreshnessBadge';
 
-export function StockOverviewCard({ stock, selected = false, onSelect, onOpenResearch }) {
+export const StockOverviewCard = React.memo(function StockOverviewCard({ stock, selected = false, onSelect, onOpenResearch }) {
   const hasPrice = stock?.current_price !== null && stock?.current_price !== undefined;
   const change = stock?.price_change;
   const isPositive = change !== null && change !== undefined && change > 0;
@@ -73,24 +73,24 @@ export function StockOverviewCard({ stock, selected = false, onSelect, onOpenRes
           )}
         </div>
 
-        <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-[11px] dark:border-slate-800">
+        <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-[11px] dark:border-[#242933]">
           <div>
-            <div className="text-slate-400 dark:text-slate-500">Prev Close</div>
-            <div className="metric-value mt-0.5 font-medium text-slate-700 dark:text-slate-300">
+            <div className="text-slate-600 dark:text-slate-400">Prev Close</div>
+            <div className="metric-value mt-0.5 font-medium text-slate-800 dark:text-slate-200">
               {formatINR(stock.previous_close)}
             </div>
           </div>
           <div>
-            <div className="text-slate-400 dark:text-slate-500">Day Range</div>
-            <div className="metric-value mt-0.5 font-medium text-slate-700 dark:text-slate-300">
+            <div className="text-slate-600 dark:text-slate-400">Day Range</div>
+            <div className="metric-value mt-0.5 font-medium text-slate-800 dark:text-slate-200">
               {stock.day_low !== null && stock.day_high !== null
                 ? `${formatINR(stock.day_low, { decimals: 0, showSymbol: false })}–${formatINR(stock.day_high, { decimals: 0, showSymbol: false })}`
                 : '—'}
             </div>
           </div>
           <div>
-            <div className="text-slate-400 dark:text-slate-500">Volume</div>
-            <div className="metric-value mt-0.5 font-medium text-slate-700 dark:text-slate-300">
+            <div className="text-slate-600 dark:text-slate-400">Volume</div>
+            <div className="metric-value mt-0.5 font-medium text-slate-800 dark:text-slate-200">
               {formatVolume(stock.volume)}
             </div>
           </div>
@@ -117,4 +117,4 @@ export function StockOverviewCard({ stock, selected = false, onSelect, onOpenRes
       )}
     </div>
   );
-}
+});

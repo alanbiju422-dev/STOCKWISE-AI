@@ -1,8 +1,31 @@
 """Pydantic schemas for Advanced Passage Verification, Information Firewall, SHA-256 Integrity, and Market Shock (Features 3, 4 & 5)."""
 
 from typing import Any, Dict, List, Optional
+from urllib.parse import unquote
 
 from pydantic import BaseModel, Field, field_validator
+
+
+def validate_safe_filename(value: str) -> str:
+    """Validate display-only filenames so path fragments and control bytes never enter records."""
+    cleaned = value.strip()
+    decoded = unquote(unquote(cleaned))
+    if (
+        not cleaned
+        or cleaned in {".", ".."}
+        or ".." in cleaned
+        or "/" in cleaned
+        or chr(92) in cleaned
+        or ".." in decoded
+        or "/" in decoded
+        or chr(92) in decoded
+        or any(ord(char) < 32 or ord(char) == 127 for char in cleaned)
+        or any(ord(char) < 32 or ord(char) == 127 for char in decoded)
+        or any(char in '<>:"|?*' for char in cleaned)
+        or cleaned.endswith((".", " "))
+    ):
+        raise ValueError("Filename must be a safe display name without path characters or control characters.")
+    return cleaned
 
 
 class AdvancedVerifyRequest(BaseModel):
@@ -80,6 +103,11 @@ class FirewallCheckRequest(BaseModel):
     related_symbol: Optional[str] = Field(default=None, max_length=32)
     source_channel: str = Field(default="USER_SUBMISSION", max_length=40)
     filename: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("filename")
+    @classmethod
+    def validate_filename(cls, value: Optional[str]) -> Optional[str]:
+        return validate_safe_filename(value) if value is not None else None
 
     @field_validator("content")
     @classmethod

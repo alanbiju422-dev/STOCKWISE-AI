@@ -15,12 +15,13 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.models.intelligence import JobRunLog
+from app.services.backtest_engine import run_walk_forward_backtest_and_calibration
 from app.services.daily_briefing import generate_daily_briefing
 from app.services.forecast_engine import evaluate_due_forecasts
 
 logger = logging.getLogger("stockwise.jobs")
 
-SUPPORTED_JOBS = {"daily_briefing", "evaluate_due_forecasts"}
+SUPPORTED_JOBS = {"daily_briefing", "evaluate_due_forecasts", "walk_forward_backtest"}
 DEFAULT_MAX_ATTEMPTS = 2
 
 
@@ -81,6 +82,17 @@ def run_tracked_job(
             if normalized == "daily_briefing":
                 briefing = generate_daily_briefing(db=db, force_refresh=True)
                 summary = f"Generated Daily Briefing #{briefing['id']} for {briefing['briefing_date']}."
+            elif normalized == "walk_forward_backtest":
+                bt = run_walk_forward_backtest_and_calibration(
+                    db=db,
+                    lookback_range="5Y",
+                    force_refresh=False,
+                    persist=True,
+                )
+                summary = (
+                    f"Completed walk-forward backtest run #{bt.get('id')} "
+                    f"({bt.get('total_observations', 0)} obs; calibrated={bt.get('is_calibrated')})."
+                )
             else:
                 count = evaluate_due_forecasts(db=db)
                 summary = f"Evaluated {count} due forecast(s) against historical due-date closing prices."
@@ -97,9 +109,26 @@ def run_tracked_job(
                 attempts_limit,
                 exc.__class__.__name__,
             )
+            # The job may have failed after a database statement (for example, a
+            # uniqueness violation). SQLAlchemy then marks the transaction as
+            # inactive; retrying without rollback reuses a poisoned Session and
+            # can make both the retry and the failure audit insert fail.
+            rollback_ok = True
+            try:
+                db.rollback()
+            except Exception as rollback_exc:
+                logger.error(
+                    "Rollback after tracked job '%s' failed (%s); stopping retries.",
+                    normalized,
+                    rollback_exc.__class__.__name__,
+                )
+                attempts_limit = attempt
+                rollback_ok = False
             status = "FAILED"
             error_msg = f"Job execution failed after {attempt}/{attempts_limit} attempt(s) ({exc.__class__.__name__})."
             summary = f"Job '{normalized}' failed after {attempt} attempt(s)."
+            if not rollback_ok:
+                break
 
     completed = datetime.now(timezone.utc)
     prior = (

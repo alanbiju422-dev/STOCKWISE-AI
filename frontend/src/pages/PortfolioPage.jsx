@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -69,6 +69,9 @@ export function PortfolioPage() {
   const [showNewForm, setShowNewForm] = useState(false);
   const [newName, setNewName] = useState('');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const deleteTriggerRef = useRef(null);
+  const deleteDialogRef = useRef(null);
+  const savingRef = useRef(false);
 
   // Editable educational risk limits
   const [maxPos, setMaxPos] = useState(50);
@@ -82,6 +85,10 @@ export function PortfolioPage() {
   const [customShocks, setCustomShocks] = useState({});
   const [stressResult, setStressResult] = useState(null);
   const [runningStress, setRunningStress] = useState(false);
+
+  useEffect(() => {
+    savingRef.current = saving;
+  }, [saving]);
 
   const syncPortfolioList = useCallback(async () => {
     const list = await api.getPortfolios();
@@ -178,6 +185,46 @@ export function PortfolioPage() {
       setSaving(false);
     }
   };
+
+  useEffect(() => {
+    if (!confirmDeleteOpen) return undefined;
+    const dialog = deleteDialogRef.current;
+    const focusable = () =>
+      Array.from(
+        dialog?.querySelectorAll(
+          'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ) || []
+      );
+    (dialog?.querySelector('[data-initial-focus]') || focusable()[0] || dialog)?.focus();
+
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && !savingRef.current) {
+        event.preventDefault();
+        setConfirmDeleteOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const controls = focusable();
+      if (!controls.length) {
+        event.preventDefault();
+        dialog?.focus();
+        return;
+      }
+      if (event.shiftKey && (document.activeElement === controls[0] || !dialog?.contains(document.activeElement))) {
+        event.preventDefault();
+        controls.at(-1)?.focus();
+      } else if (!event.shiftKey && (document.activeElement === controls.at(-1) || !dialog?.contains(document.activeElement))) {
+        event.preventDefault();
+        controls[0]?.focus();
+      }
+    };
+    const triggerEl = deleteTriggerRef.current;
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (triggerEl?.isConnected) triggerEl.focus();
+    };
+  }, [confirmDeleteOpen]);
 
   const handleAddHolding = async (e) => {
     e.preventDefault();
@@ -378,6 +425,7 @@ export function PortfolioPage() {
           {detail && (
             <button
               type="button"
+              ref={deleteTriggerRef}
               onClick={() => setConfirmDeleteOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-950/30"
             >
@@ -394,12 +442,15 @@ export function PortfolioPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-pf-title"
+          aria-describedby="delete-pf-description"
+          ref={deleteDialogRef}
+          tabIndex={-1}
           className="rounded-xl border border-rose-300 bg-rose-50/90 p-4 text-xs text-rose-950 shadow-sm dark:border-rose-900 dark:bg-rose-950/80 dark:text-rose-100"
         >
           <h3 id="delete-pf-title" className="text-sm font-bold">
-            Confirm Portfolio Deletion — "{detail.name}"
+            Confirm Portfolio Deletion — &quot;{detail.name}&quot;
           </h3>
-          <p className="mt-1">
+          <p id="delete-pf-description" className="mt-1">
             This permanently deletes this educational paper portfolio along with its{' '}
             <strong>{detail.holdings.length}</strong> holding(s) and{' '}
             <strong>{detail.transactions.length}</strong> transaction log entry/entries.
@@ -415,6 +466,7 @@ export function PortfolioPage() {
             </button>
             <button
               type="button"
+              data-initial-focus
               onClick={() => setConfirmDeleteOpen(false)}
               className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
@@ -479,7 +531,7 @@ export function PortfolioPage() {
             <div className="panel p-4">
               <div className="text-[11px] text-slate-500">Cost Basis</div>
               <div className="metric-value mt-1 text-lg font-bold">{formatINR(rs.total_cost_basis)}</div>
-              <div className="mt-1 text-[10px] text-slate-400">
+              <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
                 {rs.valuation_status} · {formatTimestamp(rs.valuation_timestamp)}
               </div>
             </div>
@@ -520,7 +572,7 @@ export function PortfolioPage() {
               <div className="metric-value mt-1 text-lg font-bold">
                 {rs.beta_vs_nifty !== null && rs.beta_vs_nifty !== undefined ? formatNumber(rs.beta_vs_nifty) : '—'}
               </div>
-              <div className="mt-0.5 text-[10px] text-slate-400">
+              <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
                 Excess 6M: {formatSignedPercent(rs.excess_return_vs_nifty_pct)}
               </div>
             </div>
@@ -529,7 +581,7 @@ export function PortfolioPage() {
               <div className="metric-value mt-1 text-lg font-bold">
                 {rs.sharpe_ratio !== null && rs.sharpe_ratio !== undefined ? formatNumber(rs.sharpe_ratio) : '—'}
               </div>
-              <div className="mt-0.5 text-[10px] text-slate-400">
+              <div className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
                 Rf {rs.risk_free_rate_pct ?? 6.5}% · Div {rs.diversification_score ?? '—'}/100
               </div>
             </div>
@@ -878,7 +930,7 @@ export function PortfolioPage() {
                         <td className="metric-value px-4 py-3">{formatINR(h.avg_purchase_price)}</td>
                         <td className="metric-value px-4 py-3">
                           {h.current_price !== null ? formatINR(h.current_price) : 'Unavailable'}
-                          <div className="text-[10px] text-slate-400">{h.price_data_status}</div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">{h.price_data_status}</div>
                         </td>
                         <td className="metric-value px-4 py-3 font-semibold">
                           {h.market_value !== null ? formatINR(h.market_value) : '—'}

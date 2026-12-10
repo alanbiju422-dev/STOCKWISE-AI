@@ -57,6 +57,7 @@ export function setDemoToken(token) {
   }
   emitAuthState({
     hasToken: Boolean(cleaned),
+    tokenValidated: Boolean(cleaned),
     authErrorStatus: null,
     authErrorMessage: null,
     promptOpen: false,
@@ -104,6 +105,8 @@ export function getBackendConnectionState() {
 const authListeners = new Set();
 let authState = {
   hasToken: hasDemoToken(),
+  tokenValidated: false,
+  tokenRequired: null,
   promptOpen: false,
   authErrorStatus: null,
   authErrorMessage: null,
@@ -111,7 +114,13 @@ let authState = {
 };
 
 function emitAuthState(nextPatch) {
-  authState = { ...authState, hasToken: hasDemoToken(), ...nextPatch };
+  const storedToken = hasDemoToken();
+  authState = {
+    ...authState,
+    hasToken: storedToken,
+    tokenValidated: storedToken && authState.tokenValidated,
+    ...nextPatch,
+  };
   authListeners.forEach((fn) => {
     try {
       fn(authState);
@@ -123,10 +132,28 @@ function emitAuthState(nextPatch) {
 
 export function subscribeAuthState(listener) {
   authListeners.add(listener);
-  listener({ ...authState, hasToken: hasDemoToken() });
+  listener(getAuthState());
   return () => {
     authListeners.delete(listener);
   };
+}
+
+export function getAuthState() {
+  const storedToken = hasDemoToken();
+  if (!storedToken && authState.hasToken) {
+    authState = { ...authState, hasToken: false, tokenValidated: false };
+  }
+  return { ...authState, hasToken: storedToken };
+}
+
+export function canAccessWorkspace() {
+  const current = getAuthState();
+  return current.tokenRequired === false || (current.tokenRequired === true && current.hasToken && current.tokenValidated);
+}
+
+export function setTokenRequired(required) {
+  const next = Boolean(required);
+  emitAuthState({ tokenRequired: next, tokenValidated: false });
 }
 
 export function openAuthTokenPrompt(message = null, status = null) {
@@ -169,6 +196,7 @@ async function request(path, options = {}) {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     headers = {},
     skipAuthEvent = false,
+    invalidateStoredTokenOn401 = true,
     rawResponse = false,
     ...fetchOptions
   } = options;
@@ -303,7 +331,11 @@ async function request(path, options = {}) {
 
     if (response.status === 401 || response.status === 403) {
       if (!skipAuthEvent) {
+        if (response.status === 401 && invalidateStoredTokenOn401 && hasDemoToken()) {
+          clearDemoToken();
+        }
         emitAuthState({
+          promptOpen: !skipAuthEvent,
           authErrorStatus: response.status,
           authErrorMessage: detail,
         });
@@ -339,15 +371,27 @@ export const api = {
 
   verifyAccessToken: (candidateToken) => {
     const cleaned = String(candidateToken || '').trim();
+    const storedTokenMatches = cleaned && cleaned === getDemoToken();
     return request('/auth/verify', {
       method: 'POST',
       skipAuthEvent: true,
+      invalidateStoredTokenOn401: false,
       headers: cleaned ? { 'X-Stockwise-Token': cleaned } : {},
+    }).then((result) => {
+      if (storedTokenMatches) emitAuthState({ tokenValidated: true });
+      return result;
     });
   },
 
   getMarketOverview: (refresh = false) =>
     request(`/stocks/overview?refresh=${refresh ? 'true' : 'false'}`),
+
+  getSupportedStocks: (search = '') => {
+    const params = new URLSearchParams();
+    if (search) params.set('search', search);
+    const query = params.toString();
+    return request(`/stocks${query ? `?${query}` : ''}`);
+  },
 
   getStockHistory: (symbol, range = '3M', refresh = false) =>
     request(
@@ -430,6 +474,14 @@ export const api = {
       `/forecast/backtest?lookback=${encodeURIComponent(lookback)}&refresh=${refresh ? 'true' : 'false'}`,
       { method: 'POST' }
     ),
+
+  startWalkForwardBacktestAsync: (lookback = '5Y', refresh = false) =>
+    request(
+      `/forecast/backtest/async?lookback=${encodeURIComponent(lookback)}&refresh=${refresh ? 'true' : 'false'}`,
+      { method: 'POST' }
+    ),
+
+  getBacktestStatus: () => request('/forecast/backtest/status'),
 
   getLatestCalibration: () => request('/forecast/calibration'),
 

@@ -17,7 +17,6 @@ import { AboutPage } from '../pages/AboutPage';
 import { DailyBriefingPage } from '../pages/DailyBriefingPage';
 import { ForecastPage } from '../pages/ForecastPage';
 import { PortfolioPage } from '../pages/PortfolioPage';
-import { OverviewPage } from '../pages/OverviewPage';
 import { ResearchDeskPage } from '../pages/ResearchDeskPage';
 import { DebatePage } from '../pages/DebatePage';
 import { MarketNewsPage } from '../pages/MarketNewsPage';
@@ -380,11 +379,10 @@ describe('ForecastPage, DailyBriefingPage & AboutPage Integrations (DEF-06 / DEF
 });
 
 describe('Broader Page & Component Coverage (DEF-10)', () => {
-  it('renders OverviewPage, ResearchDeskPage (with 401 persist fallback), DebatePage, MarketNewsPage, PassageEvidencePanel & App routes', async () => {
-    // 1. ResearchDeskPage falls back cleanly to persist:false if persist:true returns 401
+  it('renders OverviewPage, ResearchDeskPage (with public persist:false when locked), DebatePage, MarketNewsPage, PassageEvidencePanel & App routes', async () => {
+    // 1. ResearchDeskPage requests persist:false directly when workspace is locked (avoiding noisy 401s)
     const researchSpy = vi
       .spyOn(api, 'getStockResearch')
-      .mockRejectedValueOnce(Object.assign(new Error('Auth needed'), { status: 401, isAuthError: true }))
       .mockResolvedValue({
         symbol: 'RELIANCE.NS',
         company_name: 'Reliance Industries',

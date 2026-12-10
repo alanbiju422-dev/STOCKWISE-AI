@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, Calculator, FlaskConical, Info, Sparkles } from 'lucide-react';
+import { AlertCircle, Calculator, FileText, FlaskConical, Info } from 'lucide-react';
 import { ComponentScoreChart } from '../charts/ComponentScoreChart';
 import { formatScore } from '../utils/formatters';
 
@@ -66,7 +66,7 @@ function ComponentCard({ comp }) {
               <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-slate-500 dark:text-slate-400">
                 <span className="font-mono">{metric.raw_value}</span>
               </div>
-              <p className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500">{metric.rationale}</p>
+              <p className="mt-0.5 text-[10px] text-slate-600 dark:text-slate-400">{metric.rationale}</p>
             </div>
           ))}
         </div>
@@ -75,7 +75,7 @@ function ComponentCard({ comp }) {
   );
 }
 
-export function ResearchScoreCard({ researchScore, aiExplanation }) {
+export const ResearchScoreCard = React.memo(function ResearchScoreCard({ researchScore, aiExplanation }) {
   if (!researchScore) return null;
 
   const overall = researchScore.overall_score;
@@ -93,7 +93,7 @@ export function ResearchScoreCard({ researchScore, aiExplanation }) {
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
                 Deterministic Research Score
               </h2>
-              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-700 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300">
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-700 dark:border-[#2E3440] dark:bg-[#1C212B] dark:text-slate-300">
                 <FlaskConical className="h-3 w-3" />
                 {researchScore.indicator_label}
               </span>
@@ -134,7 +134,7 @@ export function ResearchScoreCard({ researchScore, aiExplanation }) {
 
               {/* Scale meter [-1.00 to +1.00] */}
               <div className="mt-5">
-                <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-gradient-to-r from-rose-500/70 via-slate-300 to-emerald-500/70 dark:via-slate-700">
+                <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-gradient-to-r from-red-600/80 via-slate-300 to-emerald-600/80 dark:via-slate-700">
                   <div className="absolute left-1/2 top-0 h-full w-0.5 bg-slate-900/40 dark:bg-white/40" />
                   {hasScore && (
                     <div
@@ -143,10 +143,10 @@ export function ResearchScoreCard({ researchScore, aiExplanation }) {
                     />
                   )}
                 </div>
-                <div className="mt-1.5 flex justify-between font-mono text-[10px] text-slate-400">
-                  <span>-1.00 Cautious</span>
+                <div className="mt-1.5 flex justify-between font-mono text-[10px] text-slate-600 dark:text-slate-400">
+                  <span>▼ -1.00 Bearish / Cautious</span>
                   <span>0.00 Neutral</span>
-                  <span>+1.00 Constructive</span>
+                  <span>▲ +1.00 Bullish / Constructive</span>
                 </div>
               </div>
             </div>
@@ -178,16 +178,20 @@ export function ResearchScoreCard({ researchScore, aiExplanation }) {
           <ComponentCard comp={researchScore.market} />
         </div>
 
-        {/* Optional Gemini AI Research Summary */}
+        {/* Research Commentary (Gemini when configured, otherwise clean deterministic note) */}
         {aiExplanation && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="flex items-center justify-between gap-2">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-[#242933] dark:bg-[#101318]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
-                <span>Optional AI Research Summary ({aiExplanation.provider})</span>
+                <FileText className="h-3.5 w-3.5 text-accent-600 dark:text-emerald-400" />
+                <span>
+                  {aiExplanation.enabled
+                    ? `Research Commentary (${aiExplanation.provider})`
+                    : 'Research Commentary'}
+                </span>
               </div>
-              <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
-                {aiExplanation.status}
+              <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-600 dark:border-[#2E3440] dark:bg-[#14171C] dark:text-slate-400">
+                {aiExplanation.enabled ? 'LLM-Assisted Narrative' : 'Deterministic Engine Active'}
               </span>
             </div>
             {aiExplanation.summary ? (
@@ -195,7 +199,7 @@ export function ResearchScoreCard({ researchScore, aiExplanation }) {
                 {aiExplanation.summary}
               </p>
             ) : (
-              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{aiExplanation.note}</p>
+              <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">{aiExplanation.note}</p>
             )}
           </div>
         )}
@@ -219,4 +223,4 @@ export function ResearchScoreCard({ researchScore, aiExplanation }) {
       </div>
     </div>
   );
-}
+});

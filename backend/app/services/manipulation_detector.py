@@ -285,7 +285,7 @@ def get_manipulation_demo_cases() -> List[Dict[str, Any]]:
                 "recommended_action": item["recommended_action"],
                 "is_demo_sample": True,
                 "scope_disclaimer": (
-                    "Initial Phase 1 rule-based manipulation demonstration. Does not represent a complete "
+                    "Rule-based manipulation demonstration. Does not represent a complete "
                     "deepfake detector, forensic system, or comprehensive misinformation filter."
                 ),
             }

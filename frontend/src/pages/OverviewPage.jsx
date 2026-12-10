@@ -15,7 +15,7 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, canAccessWorkspace, subscribeAuthState } from '../services/api';
 import {
   formatNumber,
   formatScore,
@@ -32,6 +32,7 @@ import { PriceHistoryChart } from '../charts/PriceHistoryChart';
 
 export function OverviewPage() {
   const navigate = useNavigate();
+  const [workspaceAccess, setWorkspaceAccess] = useState(canAccessWorkspace());
 
   const [overview, setOverview] = useState(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
@@ -49,6 +50,8 @@ export function OverviewPage() {
   const [newsData, setNewsData] = useState(null);
   const [recentClaims, setRecentClaims] = useState([]);
 
+  useEffect(() => subscribeAuthState(() => setWorkspaceAccess(canAccessWorkspace())), []);
+
   const loadOverview = useCallback(async (forceRefresh = false) => {
     if (forceRefresh) {
       setRefreshing(true);
@@ -60,7 +63,7 @@ export function OverviewPage() {
       const [ov, news, claims] = await Promise.all([
         api.getMarketOverview(forceRefresh),
         api.getMarketNews('', forceRefresh).catch(() => null),
-        api.getEvidenceClaims('', 5).catch(() => []),
+        workspaceAccess ? api.getEvidenceClaims('', 5).catch(() => []) : Promise.resolve([]),
       ]);
       setOverview(ov);
       if (news) setNewsData(news);
@@ -71,7 +74,7 @@ export function OverviewPage() {
       setOverviewLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [workspaceAccess]);
 
   useEffect(() => {
     loadOverview(false);
@@ -232,7 +235,7 @@ export function OverviewPage() {
         <div className="mb-3 flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Tracked Indian Equities (Phase 1 Coverage)
+              Tracked Indian Equities
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Select a stock to update the chart and research summary below, or open its full Research Desk.
@@ -252,7 +255,7 @@ export function OverviewPage() {
         </div>
       </section>
 
-      {/* Phase 2 Intelligence Modules Quick Launch */}
+      {/* Research and analysis quick links */}
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[
           {
@@ -324,7 +327,7 @@ export function OverviewPage() {
                   {selectedSymbol} · S = 0.35F + 0.25N + 0.40M
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300">
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-[#2E3440] dark:bg-[#1C212B] dark:text-slate-300">
                 <FlaskConical className="h-3 w-3" />
                 Experimental
               </span>
@@ -433,8 +436,8 @@ export function OverviewPage() {
               </div>
             )}
 
-            {(newsData?.items || []).slice(0, 4).map((item) => (
-              <div key={item.id} className="py-3 first:pt-0 last:pb-0">
+            {(newsData?.items || []).slice(0, 4).map((item, index) => (
+              <div key={item.id ?? `${item.related_stock}-${item.headline}-${index}`} className="py-3 first:pt-0 last:pb-0">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-[11px] font-semibold text-accent-600 dark:text-emerald-400">
                     {item.related_stock}

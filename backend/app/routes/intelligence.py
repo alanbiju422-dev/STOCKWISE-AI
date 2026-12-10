@@ -73,7 +73,7 @@ def get_report_detail(
 
 @router.get(
     "/reports/detail/{report_id}/export",
-    dependencies=[Depends(rate_limit_default), Depends(require_workspace_access)],
+    dependencies=[Depends(rate_limit_expensive), Depends(require_workspace_access)],
 )
 def export_report_file(
     report_id: int,

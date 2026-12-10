@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Bar,
   BarChart,
@@ -11,8 +11,8 @@ import {
   YAxis,
 } from 'recharts';
 
-export function ComponentScoreChart({ fundamental, news, market }) {
-  const rows = [
+export const ComponentScoreChart = React.memo(function ComponentScoreChart({ fundamental, news, market }) {
+  const rows = useMemo(() => [
     {
       name: 'Fundamental (F)',
       score: fundamental?.available ? fundamental.score : 0,
@@ -31,7 +31,7 @@ export function ComponentScoreChart({ fundamental, news, market }) {
       available: Boolean(market?.available),
       weight: `${Math.round((market?.effective_weight || 0) * 100)}% eff.`,
     },
-  ];
+  ], [fundamental, news, market]);
 
   return (
     <div className="h-44 w-full">
@@ -63,8 +63,8 @@ export function ComponentScoreChart({ fundamental, news, market }) {
             }}
             contentStyle={{
               borderRadius: '0.5rem',
-              borderColor: '#334155',
-              backgroundColor: '#0F172A',
+              borderColor: '#242933',
+              backgroundColor: '#14171C',
               color: '#F8FAFC',
               fontSize: '12px',
             }}
@@ -78,10 +78,10 @@ export function ComponentScoreChart({ fundamental, news, market }) {
                   !entry.available
                     ? '#475569'
                     : entry.score >= 0
-                      ? '#10B981'
-                      : '#F43F5E'
+                      ? '#16A34A'
+                      : '#DC2626'
                 }
-                fillOpacity={entry.available ? 0.9 : 0.25}
+                fillOpacity={entry.available ? 0.92 : 0.25}
               />
             ))}
           </Bar>
@@ -89,4 +89,4 @@ export function ComponentScoreChart({ fundamental, news, market }) {
       </ResponsiveContainer>
     </div>
   );
-}
+});

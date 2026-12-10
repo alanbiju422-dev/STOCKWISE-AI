@@ -10,15 +10,20 @@
   body {
     @apply bg-canvas-light text-slate-900 dark:bg-canvas-dark dark:text-slate-100;
   }
+
+  :focus-visible {
+    outline: 3px solid #15803d;
+    outline-offset: 2px;
+  }
 }
 
 @layer components {
   .panel {
-    @apply rounded-xl border border-slate-200/90 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900/90;
+    @apply rounded-xl border border-slate-200/90 bg-white shadow-sm dark:border-[#242933] dark:bg-[#14171C];
   }
 
   .panel-header {
-    @apply flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800/80;
+    @apply flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-[#242933];
   }
 
   .metric-value {

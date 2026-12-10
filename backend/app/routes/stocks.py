@@ -1,6 +1,6 @@
 """REST endpoints for supported Indian equities, quotes, historical series, and risk metrics (public market feeds)."""
 
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -42,9 +42,9 @@ def _ensure_supported_symbol(symbol: str, allow_benchmark: bool = False) -> str:
 
 
 @router.get("", response_model=List[SupportedStockInfo])
-def list_supported_stocks() -> List[SupportedStockInfo]:
-    """Return metadata for the currently supported NSE equities (public)."""
-    return [
+def list_supported_stocks(search: Optional[str] = Query(default=None, max_length=100)) -> List[SupportedStockInfo]:
+    """Return supported NSE instrument metadata, optionally filtering by symbol, name, or alias."""
+    items = [
         SupportedStockInfo(
             symbol=str(meta["symbol"]),
             company_name=str(meta["company_name"]),
@@ -55,6 +55,17 @@ def list_supported_stocks() -> List[SupportedStockInfo]:
             ir_url=str(meta["ir_url"]),
         )
         for meta in SUPPORTED_STOCKS.values()
+    ]
+    query = (search or "").strip().casefold()
+    if not query:
+        return items
+    return [
+        item
+        for item in items
+        if query in item.symbol.casefold()
+        or query in item.company_name.casefold()
+        or query in item.short_name.casefold()
+        or any(query in str(alias).casefold() for alias in SUPPORTED_STOCKS[item.symbol].get("aliases", []))
     ]
 
 

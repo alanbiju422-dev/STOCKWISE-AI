@@ -20,17 +20,14 @@ from datetime import datetime, timezone
 import json
 from typing import Any, Dict, List, Optional, Tuple
 
-import httpx
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.models.debate import AgentAnalysis, ResearchSession
 from app.models.evidence import EvidenceClaim
 from app.models.firewall import FirewallDecision, VerificationSession
 from app.services.research_engine import run_stock_research
+from app.services.ai_provider import AIJudgeNarrative, AITextRequest, get_configured_ai_provider
 from app.utils.constants import EDUCATIONAL_DISCLAIMER, STATUS_VERIFIED, SUPPORTED_STOCKS
-
-settings = get_settings()
 
 SECTOR_STRUCTURAL_RISKS: Dict[str, List[str]] = {
     "Energy and diversified": [
@@ -69,9 +66,14 @@ def _confidence_label(score: float) -> str:
     return "Low"
 
 
-def _gather_grounded_evidence(db: Session, symbol: str, force_refresh: bool = False) -> Dict[str, Any]:
+def _gather_grounded_evidence(
+    db: Session,
+    symbol: str,
+    force_refresh: bool = False,
+    research_payload: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Assemble strictly separated trusted evidence vs quarantined/unverified claims for debate."""
-    research = run_stock_research(
+    research = research_payload or run_stock_research(
         symbol=symbol,
         db=db,
         force_refresh=force_refresh,
@@ -700,54 +702,51 @@ def _try_gemini_judge_refinement(
     Prompt-injection isolation: passes ONLY structured internal deterministic summaries,
     never raw untrusted user documents or scraped HTML.
     """
-    if not settings.gemini_configured:
+    provider = get_configured_ai_provider()
+    if provider is None:
         return False, judge
 
     prompt = (
-        "You are the Chief Judge in STOCKWISE AI, an educational Indian equity research tool.\n"
-        "Rewrite ONLY the final_thesis (max 2 sentences) and final_explanation (max 3 sentences) "
+        "You are the Chief Judge in STOCKWISE AI, an educational Indian equity research platform.\n"
+        "Rewrite ONLY the final_thesis (max 2 concise sentences stating the balanced conclusion for this stock) "
+        "and final_explanation (max 3 clear sentences summarizing the strongest supporting reasons, "
+        "primary contradictory risks, and confidence limitations) "
         "as valid JSON with keys \"final_thesis\" and \"final_explanation\".\n"
         "Strict rules:\n"
-        "1. Use ONLY the verified metrics and agent summaries provided below.\n"
+        "1. Use ONLY the verified metrics, agent summaries, and contested points provided below.\n"
         "2. Do NOT invent numbers, sources, or news, and do NOT give buy/sell advice.\n"
-        "3. Preserve all risk warnings and missing-data disclosures.\n\n"
+        "3. Preserve all risk warnings and missing-data disclosures in plain, direct financial language.\n\n"
         f"Stock: {ctx['company_name']} ({ctx['symbol']})\n"
-        f"Deterministic Score: {ctx['research_score'].get('overall_score')}\n"
+        f"Deterministic Score: {ctx['research_score'].get('overall_score')} | Risk Level: {judge.get('risk_level')}\n"
         f"Bull Summary: {bull['thesis']}\n"
         f"Bear Summary: {bear['thesis']}\n"
         f"Risk Summary: {risk_agent['thesis']}\n"
+        f"Key Agreements: {'; '.join((judge.get('agreement_points') or [])[:2])}\n"
+        f"Key Disagreements: {'; '.join((judge.get('disagreement_points') or [])[:2])}\n"
         f"Evidence Quality: {judge['evidence_quality']}\n"
         f"Missing Components: {ctx['research_score'].get('missing_components')}\n"
     )
 
-    endpoint = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{settings.gemini_model}:generateContent"
-    )
     try:
-        with httpx.Client(timeout=settings.http_timeout_seconds) as client:
-            resp = client.post(
-                endpoint,
-                headers={"x-goog-api-key": settings.gemini_api_key.strip()},
-                json={
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.2, "maxOutputTokens": 280},
-                },
+        result = provider.generate(
+            AITextRequest(
+                agent_role="chief_judge",
+                prompt=prompt,
+                temperature=0.2,
+                max_output_tokens=280,
+                json_mode=True,
             )
-            resp.raise_for_status()
-            raw = resp.json()
-
-        parts = ((raw.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
-        text_out = " ".join(p.get("text", "") for p in parts if isinstance(p.get("text"), str)).strip()
-        # Strip optional markdown code fences
-        if text_out.startswith("```"):
-            text_out = text_out.strip("`").lstrip("json").strip()
-        parsed = json.loads(text_out)
-        if isinstance(parsed.get("final_thesis"), str) and isinstance(parsed.get("final_explanation"), str):
-            refined = dict(judge)
-            refined["final_thesis"] = parsed["final_thesis"].strip()
-            refined["final_explanation"] = parsed["final_explanation"].strip()
-            return True, refined
+        )
+        text_out = result.text.strip()
+        if text_out.startswith("```") and text_out.endswith("```"):
+            text_out = text_out[3:-3].strip()
+            if text_out[:4].lower() == "json":
+                text_out = text_out[4:].lstrip()
+        parsed = AIJudgeNarrative.model_validate_json(text_out)
+        refined = dict(judge)
+        refined["final_thesis"] = parsed.final_thesis
+        refined["final_explanation"] = parsed.final_explanation
+        return True, refined
     except Exception:
         pass
     return False, judge
@@ -792,12 +791,18 @@ def run_multi_agent_debate(
     db: Session,
     symbol: str,
     force_refresh: bool = False,
+    research_payload: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Execute Round 1 (Bull, Bear, Risk), Round 2 Rebuttal, and Chief Judge synthesis and persist session."""
     if symbol not in SUPPORTED_STOCKS:
         raise ValueError(f"Unsupported stock symbol '{symbol}'.")
 
-    ctx = _gather_grounded_evidence(db=db, symbol=symbol, force_refresh=force_refresh)
+    ctx = _gather_grounded_evidence(
+        db=db,
+        symbol=symbol,
+        force_refresh=force_refresh,
+        research_payload=research_payload,
+    )
 
     bull = _run_bull_analyst_deterministic(ctx)
     bear = _run_bear_analyst_deterministic(ctx)

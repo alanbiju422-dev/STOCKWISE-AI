@@ -405,11 +405,18 @@ def run_walk_forward_backtest_and_calibration(
         if n_bars < MIN_LOOKBACK_BARS + HORIZON_TRADING_DAYS + 1:
             continue
 
+        stock_col = aligned["stock"]
+        bench_col = aligned["bench"]
+        stock_vals = stock_col.to_numpy(dtype="float64", copy=False)
+        bench_vals = bench_col.to_numpy(dtype="float64", copy=False)
+        date_labels = aligned.index
+
         # Non-overlapping chronological walk-forward steps (step = 20 trading days)
         for t in range(MIN_LOOKBACK_BARS, n_bars - HORIZON_TRADING_DAYS, HORIZON_TRADING_DAYS):
             attempted_slots += 1
-            s_past = aligned["stock"].iloc[: t + 1]
-            b_past = aligned["bench"].iloc[: t + 1]
+            win_start = max(0, t + 1 - CALIBRATED_TECHNICAL_WINDOW_BARS)
+            s_past = stock_col.iloc[win_start : t + 1]
+            b_past = bench_col.iloc[win_start : t + 1]
 
             bundle = extract_calibrated_technical_features(s_past, b_past)
             raw_logit = bundle["raw_logit"]
@@ -417,10 +424,10 @@ def run_walk_forward_backtest_and_calibration(
             if raw_logit is None or raw_prob is None:
                 continue
 
-            p_now = float(aligned["stock"].iloc[t])
-            b_now = float(aligned["bench"].iloc[t])
-            p_fut = float(aligned["stock"].iloc[t + HORIZON_TRADING_DAYS])
-            b_fut = float(aligned["bench"].iloc[t + HORIZON_TRADING_DAYS])
+            p_now = float(stock_vals[t])
+            b_now = float(bench_vals[t])
+            p_fut = float(stock_vals[t + HORIZON_TRADING_DAYS])
+            b_fut = float(bench_vals[t + HORIZON_TRADING_DAYS])
             if p_now <= 0 or b_now <= 0:
                 continue
 
@@ -428,8 +435,8 @@ def run_walk_forward_backtest_and_calibration(
             b_ret = (b_fut - b_now) / b_now
             outperformed = 1 if s_ret > b_ret else 0
 
-            pred_date = str(aligned.index[t])
-            target_date = str(aligned.index[t + HORIZON_TRADING_DAYS])
+            pred_date = str(date_labels[t])
+            target_date = str(date_labels[t + HORIZON_TRADING_DAYS])
             period_label = f"{pred_date[:4]}-H{1 if int(pred_date[5:7]) <= 6 else 2}"
 
             observations.append(
