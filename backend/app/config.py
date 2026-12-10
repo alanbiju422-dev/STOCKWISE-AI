@@ -42,7 +42,7 @@ class Settings(BaseSettings):
 
     # Optional integrations — core platform must operate deterministically without these
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.0-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     news_api_key: str = ""
 
     # API rate limiting (H6 / DEF-05 / AUDIT-003)

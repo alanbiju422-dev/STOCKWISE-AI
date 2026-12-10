@@ -63,7 +63,9 @@ def generate_optional_ai_explanation(research_summary_context: Dict[str, Any]) -
     )
 
     try:
-        result = provider.generate(AITextRequest(prompt=prompt, temperature=0.2, max_output_tokens=260))
+        result = provider.generate(
+            AITextRequest(agent_role="research", prompt=prompt, temperature=0.2, max_output_tokens=260)
+        )
 
         return {
             "enabled": True,

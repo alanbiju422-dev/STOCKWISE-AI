@@ -240,7 +240,7 @@ Copy the tracked example templates (never commit `.env` files):
 | `RATE_LIMIT_ENABLED` / `RATE_LIMIT_*` | `backend/.env` | `true`; `120`/min default, `25`/min expensive, `10`/min auth |
 | `TRUST_PROXY_HEADERS` / `TRUSTED_PROXY_IPS` / `TRUSTED_PROXY_HOPS` | `backend/.env` | `false` locally; `true` + `1` hop on Render |
 | `ACCESS_CONTROL_MODE` / `DEMO_ACCESS_TOKEN` | `backend/.env` | `open_local` locally; `demo_token` + secret token in prod |
-| `GEMINI_API_KEY` / `GEMINI_MODEL` | `backend/.env` | Optional; defaults to `gemini-2.0-flash` |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | `backend/.env` | Optional; defaults to `gemini-3.5-flash-lite` |
 | `NEWS_API_KEY` | `backend/.env` | Optional; Google News RSS runs without it |
 | `VITE_API_BASE_URL` | `frontend/.env` | Empty locally (Vite proxy); deployed Render HTTPS URL on Vercel |
 
